@@ -1,126 +1,189 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
-import { mount } from '@vue/test-utils';
+import { mount, type VueWrapper } from '@vue/test-utils';
 import TaskContent from '../TaskContent.vue';
 import { Task, TaskState } from '../../domain/task';
 import { store } from '../../domain/state/store';
+import * as contentBuffer from '../../domain/operations/content-buffer';
 
 function makeTask(overrides: Partial<Task> = {}): Task {
-  const t = new Task(1);
-  t.title = 'T';
-  t.content = 'line1\nline2\nline3';
-  t.selected = true;
-  t.status = TaskState.CONTENT_NAVIGATION;
-  t.cursorLine = 0;
-  t.cursorColumn = 0;
-  Object.assign(t, overrides);
-  return t;
+  const task = new Task(1);
+  Object.assign(task, { title: 'T', content: 'line1\nline2\nline3', selected: true,
+    status: TaskState.CONTENT_NAVIGATION, cursorLine: 0, cursorColumn: 0 }, overrides);
+  return task;
 }
-
+const wrappers: VueWrapper[] = [];
 function mountContent(task: Task) {
-  return mount(TaskContent, { props: { task } });
+  const wrapper = mount(TaskContent, { props: { task } });
+  wrappers.push(wrapper);
+  return wrapper;
 }
+const settle = async () => { await nextTick(); await nextTick(); };
+beforeEach(() => { vi.spyOn(store, 'getContentSelection').mockReturnValue(null); });
+afterEach(() => { wrappers.splice(0).forEach(wrapper => wrapper.unmount()); vi.restoreAllMocks(); });
 
-describe('TaskContent — vim 块光标镜像层', () => {
-  it('导航态渲染块光标镜像层', () => {
-    const wrapper = mountContent(makeTask());
-    expect(wrapper.find('.caret-mirror').exists()).toBe(true);
-    expect(wrapper.find('.block-caret').exists()).toBe(true);
-  });
+describe('TaskContent source buffer', () => {
+  it.each([
+    ['Markdown source with blank lines', '# heading\n\n- **source**\n'],
+    ['empty source', ''],
+    ['blank lines only', '\n\n'],
+  ])('keeps one numbered source view through list → NORMAL → INSERT → list: %s', async (_label, content) => {
+    const task = makeTask({ content, status: TaskState.SELECTED });
+    const wrapper = mountContent(task);
+    await settle();
+    const textarea = wrapper.get('textarea');
+    const ta = textarea.element as HTMLTextAreaElement;
+    const mirror = wrapper.get('.source-mirror').element;
+    const numbers = content.split('\n').map((_line, index) => String(index + 1));
+    const source = mirror.textContent;
+    expect(ta.readOnly).toBe(true);
+    expect(ta.value).toBe(content);
+    expect(wrapper.findAll('.content-gutter span').map(line => line.text())).toEqual(numbers);
+    expect(wrapper.find('.block-caret').exists()).toBe(false);
+    expect(wrapper.emitted('content-geometry')).toBeUndefined();
 
-  it('导航态 textarea readonly（阻止中文输入法激活）', () => {
-    const wrapper = mountContent(makeTask());
-    expect((wrapper.find('.content-editor').element as HTMLTextAreaElement).readOnly).toBe(true);
-  });
+    // A stale/native input or select event in task mode cannot enter the editor path.
+    ta.value = 'unexpected edit';
+    await textarea.trigger('input');
+    await textarea.trigger('select');
+    expect(ta.value).toBe(content);
+    expect(wrapper.emitted('content-input')).toBeUndefined();
+    expect(wrapper.emitted('cursor-update')).toBeUndefined();
 
-  it('编辑态 textarea 可编辑（IME 可输入）', () => {
-    const t = makeTask({ status: TaskState.CONTENT_EDITING });
-    const wrapper = mountContent(t);
-    expect((wrapper.find('.content-editor').element as HTMLTextAreaElement).readOnly).toBe(false);
-  });
-
-  it('镜像前缀 = 光标前的完整文本（跨行含换行）', () => {
-    const wrapper = mountContent(makeTask({ cursorLine: 1, cursorColumn: 3 }));
-    expect(wrapper.find('.mirror-text').text()).toBe('line1\nlin');
-  });
-
-  it('块光标内显示光标处字符', () => {
-    const wrapper = mountContent(makeTask({ cursorLine: 1, cursorColumn: 3 }));
-    expect(wrapper.find('.block-caret').text()).toBe('e');
-  });
-
-  it('空行显示空格块（vim 语义：空行有块光标）', () => {
-    const t = makeTask();
-    t.content = 'line1\n\nline3';
-    t.cursorLine = 1;
-    t.cursorColumn = 0;
-    const wrapper = mountContent(t);
-    // VTU text() 会 trim 空白，用原生 textContent 验证空格块确实占位
-    expect(wrapper.find('.block-caret').element.textContent).toBe(' ');
-  });
-
-  it('行尾显示空格块', () => {
-    const wrapper = mountContent(makeTask({ cursorLine: 0, cursorColumn: 5 }));
-    expect(wrapper.find('.block-caret').element.textContent).toBe(' ');
-  });
-
-  it('编辑态不渲染镜像层（保留原生竖线光标）', () => {
-    const t = makeTask({ status: TaskState.CONTENT_EDITING });
-    const wrapper = mountContent(t);
-    expect(wrapper.find('.caret-mirror').exists()).toBe(false);
-    expect(wrapper.find('.content-editor').exists()).toBe(true);
-  });
-});
-
-describe('TaskContent — Ctrl+V 可视块选区覆盖层', () => {
-  it('块模式激活：块内字符渲染 bm-sel 高亮，块前行透明占位', () => {
-    store.state.visual = { active: true, kind: 'block', anchorLine: 0, anchorCol: 0 };
-    try {
-      // 锚点 (0,0)、光标 (1,2) → 块 = 行 0..1 × 列 0..2
-      const wrapper = mountContent(makeTask({ cursorLine: 1, cursorColumn: 2 }));
-      expect(wrapper.find('.block-mirror').exists()).toBe(true);
-      const sels = wrapper.findAll('.bm-sel').map((s) => s.text());
-      expect(sels).toEqual(['lin', 'lin']); // 'line1'/'line2' 前 3 字符
-      // 多行结构：镜像层按行渲染（含真实换行），高亮绝不被压到第一行
-      expect(wrapper.find('.block-mirror').element.textContent).toContain('\n');
-    } finally {
-      store.state.visual = { active: false, kind: 'block', anchorLine: 0, anchorCol: 0 };
+    for (const status of [TaskState.CONTENT_NAVIGATION, TaskState.CONTENT_EDITING, TaskState.SELECTED]) {
+      const geometryBefore = wrapper.emitted('content-geometry')?.length || 0;
+      await wrapper.setProps({ task: { ...task, status } });
+      await settle();
+      expect(wrapper.get('textarea').element).toBe(ta);
+      expect(wrapper.get('.source-mirror').element).toBe(mirror);
+      expect(mirror.textContent).toBe(source);
+      expect(wrapper.findAll('.content-gutter span').map(line => line.text())).toEqual(numbers);
+      expect(ta.readOnly).toBe(status !== TaskState.CONTENT_EDITING);
+      if (status === TaskState.SELECTED) {
+        expect(wrapper.emitted('content-geometry')?.length || 0).toBe(geometryBefore);
+        expect(wrapper.find('.block-caret').exists()).toBe(false);
+      }
     }
   });
 
-  it('块模式未激活：不渲染覆盖层', () => {
-    store.state.visual = { active: false, kind: 'block', anchorLine: 0, anchorCol: 0 };
-    const wrapper = mountContent(makeTask({ cursorLine: 1, cursorColumn: 2 }));
-    expect(wrapper.find('.block-mirror').exists()).toBe(false);
-  });
-});
-
-describe('TaskContent — 进入 nav/edit 态自动撑高（adjustHeight 触发）', () => {
-  it('content 变更（非 input 路径）触发 watchEffect → textarea inline height 更新', async () => {
-    const t = makeTask();
-    const wrapper = mountContent(t);
-    // 模拟初始 scrollHeight 66（3 行 × 22px）
-    await nextTick();
-    await nextTick();
-    const ta = wrapper.find('.content-editor').element as HTMLTextAreaElement;
-    Object.defineProperty(ta, 'scrollHeight', { value: 66, configurable: true });
-    // dd/x/undo 等通过 store 改 content，:value 更新但无 input 事件 → 高度必须重算
-    await wrapper.setProps({ task: { ...t, content: 'line1\nline2\nline3' } });
-    await nextTick();
-    await nextTick();
-    expect(ta.style.height).toBe('66px');
+  it('NORMAL is readonly with a block caret; INSERT retains the same source mirror and native caret', async () => {
+    const task = makeTask();
+    const wrapper = mountContent(task);
+    const ta = wrapper.get('textarea').element as HTMLTextAreaElement;
+    expect(ta.readOnly).toBe(true);
+    expect(wrapper.get('.block-caret').text()).toBe('l');
+    const source = wrapper.get('.source-mirror').element.textContent;
+    await wrapper.setProps({ task: { ...task, status: TaskState.CONTENT_EDITING } });
+    expect(ta.readOnly).toBe(false);
+    expect(wrapper.find('.block-caret').exists()).toBe(false);
+    expect(wrapper.get('.source-mirror').element.textContent).toBe(source);
   });
 
-  it('从 normal（SELECTED）切到 nav（CONTENT_NAVIGATION）时新挂载 textarea 被撑高', async () => {
-    const t = makeTask({ status: TaskState.SELECTED });
-    const wrapper = mountContent(t);
-    expect(wrapper.find('.content-editor').exists()).toBe(false); // normal：markdown 分支
-    await wrapper.setProps({ task: { ...t, status: TaskState.CONTENT_NAVIGATION } }); // i 键进入
-    const ta = wrapper.find('.content-editor').element as HTMLTextAreaElement;
+  it('mirrors the complete source including text after the caret for identical soft wrap', () => {
+    const wrapper = mountContent(makeTask({ cursorLine: 1, cursorColumn: 3 }));
+    expect(wrapper.get('.source-mirror').element.textContent).toBe('line1\nline2\nline3');
+    expect(wrapper.get('.block-caret').text()).toBe('e');
+  });
+
+  it('preserves trailing-space wrapping and creates a line box only for an empty final line', async () => {
+    const wrapper = mountContent(makeTask({ content: 'abc   ' }));
+    expect(wrapper.get('.source-mirror').element.textContent).toBe('abc   ');
+    await wrapper.setProps({ task: makeTask({ content: '', cursorLine: 0 }) });
+    await settle();
+    expect(wrapper.get('.source-mirror').element.textContent).toBe('\u200b');
+    expect(wrapper.get('.block-caret').element.textContent).toBe(' ');
+    expect(wrapper.emitted('content-geometry')?.at(-1)?.[0]).toMatchObject({ top: 0, bottom: 22 });
+    await wrapper.setProps({ task: makeTask({ content: 'abc\n', cursorLine: 1 }) });
+    await settle();
+    expect(wrapper.get('.source-mirror').element.textContent).toBe('abc\n\u200b');
+    expect(wrapper.emitted('content-geometry')?.at(-1)?.[0]).toMatchObject({ top: 22, bottom: 44 });
+  });
+
+  it('renders a whole grapheme at the caret and a visible space on an empty line', async () => {
+    const task = makeTask({ content: 'a👩‍💻e\u0301\n', cursorColumn: 1 });
+    const wrapper = mountContent(task);
+    expect(wrapper.get('.block-caret').text()).toBe('👩‍💻');
+    await wrapper.setProps({ task: { ...task, cursorLine: 1, cursorColumn: 0 } });
+    expect(wrapper.get('.block-caret').element.textContent).toBe(' ');
+  });
+
+  it('shows logical line numbers and follows domain selection including an empty line', async () => {
+    vi.mocked(store.getContentSelection).mockReturnValue({ kind: 'line', start: 0, end: 2, text: 'a\n', startLine: 0, endLine: 1,
+      spans: [{ start: 0, end: 1, line: 0, startColumn: 0, endColumn: 1 }, { start: 2, end: 2, line: 1, startColumn: 0, endColumn: 0 }] });
+    const wrapper = mountContent(makeTask({ content: 'a\n', cursorLine: 1 }));
+    await settle();
+    expect(wrapper.findAll('.content-gutter span').map(item => item.text())).toEqual(['1', '2']);
+    expect(wrapper.get('.content-gutter .current').text()).toBe('2');
+    expect(wrapper.findAll('.bm-sel')).toHaveLength(2);
+  });
+
+  it('emits source and native insertion offset together; readonly input cannot mutate source', async () => {
+    const wrapper = mountContent(makeTask({ status: TaskState.CONTENT_EDITING }));
+    const ta = wrapper.get('textarea').element as HTMLTextAreaElement;
+    ta.value = 'a中b'; ta.setSelectionRange(2, 2);
+    await wrapper.get('textarea').trigger('input');
+    expect(wrapper.emitted('content-input')?.[0]).toEqual(['a中b', 2]);
+    await wrapper.setProps({ task: makeTask() });
+    ta.value = 'unexpected';
+    await wrapper.get('textarea').trigger('input');
+    expect(ta.value).toBe('line1\nline2\nline3');
+    expect(wrapper.emitted('content-input')).toHaveLength(1);
+  });
+
+  it('composition owns Escape, commits the final text, then permits normal routing', async () => {
+    const compose = vi.spyOn(store, 'setContentComposing');
+    const wrapper = mountContent(makeTask({ status: TaskState.CONTENT_EDITING }));
+    const element = wrapper.get('textarea');
+    await element.trigger('compositionstart');
+    await element.trigger('keydown', { key: 'Escape', isComposing: true });
+    expect(wrapper.emitted('content-keydown')).toBeUndefined();
+    expect(compose).toHaveBeenLastCalledWith(true);
+    const ta = element.element as HTMLTextAreaElement;
+    ta.value = '中文'; ta.setSelectionRange(2, 2);
+    await element.trigger('compositionend');
+    expect(wrapper.emitted('content-input')?.[0]).toEqual(['中文', 2]);
+    expect(compose).toHaveBeenLastCalledWith(false);
+    await element.trigger('keydown', { key: 'Escape' });
+    expect(wrapper.emitted('content-keydown')).toHaveLength(1);
+  });
+
+  it('recalculates height for command edits without a native input event', async () => {
+    const task = makeTask();
+    const wrapper = mountContent(task);
+    await settle();
+    const ta = wrapper.get('textarea').element as HTMLTextAreaElement;
     Object.defineProperty(ta, 'scrollHeight', { value: 88, configurable: true });
-    await wrapper.setProps({ task: { ...t, status: TaskState.CONTENT_NAVIGATION } }); // 触发重算
-    await nextTick();
-    await nextTick();
-    expect(ta.style.height).toBe('88px'); // 不再停留在固有 2 行默认高度
+    await wrapper.setProps({ task: { ...task, content: 'a\nb\nc\nd' } });
+    await settle();
+    expect(ta.style.height).toBe('88px');
+    expect(wrapper.emitted('content-geometry')?.at(-1)?.[0]).toMatchObject({ taskId: 1, lineHeight: 22 });
+  });
+
+  it('segments a buffer revision once across line measurement and caret motion', async () => {
+    const segment = vi.spyOn(contentBuffer, 'graphemeSegments');
+    const task = makeTask({ content: Array.from({ length: 100 }, () => 'a👩‍💻e\u0301').join('\n') });
+    const wrapper = mountContent(task);
+    await settle();
+    expect(segment).toHaveBeenCalledTimes(1);
+    await wrapper.setProps({ task: { ...task, cursorLine: 50, cursorColumn: 1 } });
+    await settle();
+    expect(wrapper.get('.block-caret').text()).toBe('👩‍💻');
+    expect(segment).toHaveBeenCalledTimes(1);
+    await wrapper.setProps({ task: { ...task, content: task.content + '\nx' } });
+    await settle();
+    expect(segment).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses measured wrapped-row positions for caret and logical line numbers', async () => {
+    vi.spyOn(document, 'createRange').mockImplementation(() => {
+      let start = 0;
+      return { setStart: (_node: Node, offset: number) => { start = offset; }, setEnd: () => {},
+        getClientRects: () => [{ top: start >= 6 ? 47 : 3, left: 8, width: 8, height: 16 }] } as unknown as Range;
+    });
+    const wrapper = mountContent(makeTask({ content: 'abcde\nf', cursorLine: 1 }));
+    await settle();
+    expect(wrapper.get('.block-caret').attributes('style')).toContain('top: 44px');
+    expect(wrapper.findAll('.content-gutter span')[1].attributes('style')).toContain('top: 44px');
+    expect(wrapper.emitted('content-geometry')?.at(-1)?.[0]).toMatchObject({ top: 44, bottom: 66 });
   });
 });

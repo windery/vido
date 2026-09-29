@@ -1,13 +1,15 @@
 <template>
   <!-- Terminal Purist status line at bottom -->
-  <div class="vim-status-line">
+  <div class="vim-status-line" :class="{ 'content-status': isContentMode }">
     <div class="status-left">
       <span class="mode-indicator" :class="getModeClass(editorMode)">
         {{ getModeText(editorMode) }}
       </span>
       <span v-if="dirty" class="modified-mark">[+]</span>
+      <span v-if="isContentMode && contentComposing" class="composition-indicator">IME</span>
     </div>
-    <div class="status-center">
+    <span v-if="isContentMode" class="content-context" :title="contentContext">{{ contentContext }}</span>
+    <div class="status-center" :class="{ 'status-feedback': !!flashMessage }">
       <span v-if="flashMessage" class="flash-message">{{ flashMessage }}</span>
       <span v-else-if="editorMode === EditorMode.TITLE_EDIT" class="help-text">
         {{ t('mode.titleEdit') }}
@@ -19,7 +21,7 @@
         {{ getLastLineModeText() }}
       </span>
       <span v-else-if="editorMode === EditorMode.CONTENT_NAVIGATION" class="help-text">
-        {{ t('mode.contentNav') }}
+        {{ t(visual?.active ? 'mode.contentVisual' : 'mode.contentNav') }}
       </span>
       <span v-else-if="calendarVisible" class="help-text">
         {{ calendarStatusText }}
@@ -32,6 +34,7 @@
         {{ t('mode.help') }}
       </span>
     </div>
+    <span v-if="isContentMode" class="show-command" :aria-label="t('status.pendingCommand')" :title="contentCommand">{{ contentCommand }}</span>
     <div class="status-right">
       <span class="task-counter">{{ taskCounter }}</span>
       <span v-if="posInfo" class="pos">{{ posInfo }}</span>
@@ -46,7 +49,15 @@ import { useTaskState } from '../composables/use-task-state';
 import { t } from '../i18n';
 
 // 使用新的统一状态管理架构
-const { editorMode, lastlineContent, selectedTask, tasks, filteredTasks, cursorPosition, flashMessage, dirty, calendarVisible, calendarView, configNavIndex } = useTaskState();
+const { editorMode, lastlineContent, selectedTask, tasks, filteredTasks, cursorPosition, flashMessage, dirty, calendarVisible, calendarView, configNavIndex, contentCommand, contentComposing, visual } = useTaskState();
+
+const isContentMode = computed(() =>
+  editorMode.value === EditorMode.CONTENT_NAVIGATION || editorMode.value === EditorMode.CONTENT_EDIT
+);
+const contentContext = computed(() => {
+  const index = filteredTasks.value.findIndex((task: { id: number }) => task.id === selectedTask.value?.id);
+  return t('status.contentContext', { n: index >= 0 ? index + 1 : '—' });
+});
 
 // 搜索过滤激活（lastlineContent 以 / 开头且有词）
 const searchTerm = computed(() => {
@@ -88,11 +99,16 @@ const calendarStatusText = computed(() => {
   return t('mode.calendar');
 });
 
-// 光标位置：内容导航 / 编辑时显示「行 · 列」
+// 内部光标是 UTF-16 偏移；状态栏显示从 1 开始的逻辑行与字素列。
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 const posInfo = computed(() => {
-  if (editorMode.value === EditorMode.CONTENT_NAVIGATION || editorMode.value === EditorMode.CONTENT_EDIT) {
+  if (isContentMode.value) {
     const pos = cursorPosition.value;
-    if (pos) return t('status.pos', { l: pos.line + 1, c: pos.column });
+    if (pos) {
+      const line = selectedTask.value?.content.split('\n')[pos.line] || '';
+      const column = Array.from(graphemes.segment(line.slice(0, pos.column))).length + 1;
+      return t('status.pos', { l: pos.line + 1, c: column });
+    }
   }
   return '';
 });
@@ -114,9 +130,12 @@ const getModeText = (mode: EditorMode) => {
     case EditorMode.TITLE_EDIT:
       return 'TITLE-EDIT';
     case EditorMode.CONTENT_EDIT:
-      return 'CONTENT-EDIT';
+      return 'INSERT';
     case EditorMode.CONTENT_NAVIGATION:
-      return 'CONTENT-NAV';
+      if (!visual.value?.active) return 'NORMAL';
+      if (visual.value.kind === 'line') return 'VISUAL LINE';
+      if (visual.value.kind === 'block') return 'VISUAL BLOCK';
+      return 'VISUAL';
     case EditorMode.LAST_LINE:
       // 根据lastlineContent的前缀来判断是搜索还是命令模式
       if (lastlineContent.value.startsWith('/')) {
@@ -151,7 +170,7 @@ const getModeClass = (mode: EditorMode) => {
     case EditorMode.CONTENT_EDIT:
       return 'mode-content-edit';
     case EditorMode.CONTENT_NAVIGATION:
-      return 'mode-visual';
+      return visual.value?.active ? 'mode-visual' : 'mode-normal';
     case EditorMode.LAST_LINE:
       // 根据lastlineContent的前缀来判断是搜索还是命令模式
       if (lastlineContent.value.startsWith('/')) {
@@ -196,10 +215,35 @@ const getModeClass = (mode: EditorMode) => {
 
 .status-center {
   flex: 1;
+  min-width: 0;
   text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.content-context {
+  min-width: 0;
+  margin-left: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
+.show-command {
+  flex: 0 0 8ch;
+  width: 8ch;
+  margin-left: 10px;
+  overflow: hidden;
+  white-space: pre;
+  text-align: right;
+  color: var(--accent-bright);
+}
+
+.composition-indicator {
+  color: var(--mode-insert);
+  font-size: 10px;
 }
 
 .status-right {
@@ -222,6 +266,8 @@ const getModeClass = (mode: EditorMode) => {
 }
 
 .mode-indicator {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-weight: 700;
   font-size: 11px;
   letter-spacing: 0.06em;
@@ -278,5 +324,15 @@ const getModeClass = (mode: EditorMode) => {
   color: var(--accent);
   font-weight: 600;
   letter-spacing: 0.02em;
+}
+
+@media (max-width: 640px) {
+  .content-status .task-counter { display: none; }
+  .content-status .status-center { display: none; }
+  .content-status .status-center.status-feedback { display: block; margin-left: 8px; }
+  .content-status .status-right { gap: 0; margin-left: 8px; }
+  .content-status .status-left { gap: 4px; }
+  .content-status .content-context { flex: 1; margin-left: 6px; }
+  .content-status .show-command { margin-left: 6px; }
 }
 </style>
