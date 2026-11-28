@@ -113,7 +113,8 @@ Download the installer for your platform from [GitHub Releases](https://github.c
 | Priority `1` / `2` / `3` | `!!!` / `!!` / `!` |
 | Tags `Enter` | Add a tag |
 | Tags `1-9` | Jump to the N-th tag (multi-digit: `12` → 12th; invalid cancels the highlight) |
-| `x` | Clear current item (tags: delete highlighted / clear all; schedule/priority: clear) |
+| `x` | Clear current item (tags: delete highlighted only; schedule/priority: clear) |
+| `X` | Clear all tags |
 | `ed` / `ew` / `em` / `ey` | Repeat: daily / weekly / monthly / yearly |
 | `cd` / `cw` / `cm` / `cy` | Clear the matching repeat |
 | `Esc` | Exit navigation / collapse panel |
