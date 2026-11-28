@@ -7,6 +7,7 @@
  * p/P：系统剪贴板优先（外部复制内容），无则回退内部 yank 缓冲
  */
 
+import type { CopyKind } from '../operations/task-crud';
 import { ModeHandler } from './base-handler';
 import { Store } from '../state/store';
 import { nextTick } from 'vue';
@@ -292,7 +293,7 @@ export class ContentNavigationModeHandler implements ModeHandler {
     let action: string;
     if (key === op) action = 'line'; // dd/cc/yy
     else if (isGg) action = 'toFirstLine';
-    else if (key === 'w') action = 'wordForward';
+    else if (key === 'w') action = op === 'c' ? 'changeWord' : 'wordForward'; // vim 特例：cw 不吃词后空白
     else if (key === 'b') action = 'wordBackward';
     else if (key === 'e') action = 'wordEnd';
     else if (key === '$') action = 'toLineEnd';
@@ -410,6 +411,7 @@ export class ContentNavigationModeHandler implements ModeHandler {
       case 'wordForward': tdm.deleteWordForward(); break;
       case 'wordBackward': tdm.deleteWordBackward(); break;
       case 'wordEnd': tdm.deleteWordEnd(); break;
+      case 'changeWord': tdm.deleteChangeWord(); break;
       case 'toLineEnd': tdm.deleteToLineEnd(); break;
       case 'toLineStart': tdm.deleteToLineStart(); break;
       case 'toFirstLine': tdm.deleteToFirstLine(); break;
@@ -418,12 +420,20 @@ export class ContentNavigationModeHandler implements ModeHandler {
     }
   }
 
+  /** y + motion 与 d + motion 覆盖同一组 motion（yb/ye/y0/ygg/yG 曾被接收却静默无操作） */
   private applyCopy(tdm: Store, action: string): void {
-    switch (action) {
-      case 'wordForward': tdm.copyWord(); break;
-      case 'toLineEnd': tdm.copyToLineEnd(); break;
-      case 'line': tdm.copyLine(); break;
-    }
+    const kinds: Record<string, CopyKind> = {
+      line: 'line',
+      wordForward: 'word',
+      wordBackward: 'wordBack',
+      wordEnd: 'wordEnd',
+      toLineEnd: 'toEnd',
+      toLineStart: 'toStart',
+      toFirstLine: 'toFirstLine',
+      toLastLine: 'toLastLine',
+    };
+    const kind = kinds[action];
+    if (kind) tdm.copyMotion(kind);
   }
 
   dispose(): void {

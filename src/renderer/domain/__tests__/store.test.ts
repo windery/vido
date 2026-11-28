@@ -833,11 +833,11 @@ describe('Store — content-nav vim 编辑操作', () => {
     expect(cur(s).content).toBe(''); // col=5 删 [0,5) 整行
   });
 
-  it('dgg 删第 1 行到光标行', () => {
-    const s = makeNavStore('a\nb\nc');
+  it('dgg 删第 1 行到光标行（含光标行，vim 按行语义）', () => {
+    const s = makeNavStore('a\nb\nc\nd');
     s.moveCursorDown(); s.moveCursorDown(); // 第 3 行
     s.deleteToFirstLine();
-    expect(cur(s).content).toBe('c');
+    expect(cur(s).content).toBe('d');
     expect(cur(s).cursorLine).toBe(0);
   });
 
@@ -879,10 +879,10 @@ describe('Store — content-nav vim 编辑操作', () => {
 
   it('yw + p 复制词并在光标后粘贴', () => {
     const s = makeNavStore('ab cd');
-    s.copyWord(); // 复制 'ab'
+    s.copyWord(); // yw 复制到下一个词首：'ab '（vim 语义，含词后空白）
     s.moveCursorWordForward(); // 光标到 'cd' 开头 col=3
-    s.pasteAfter(); // 在 col=3 后插入 ab
-    expect(cur(s).content).toBe('ab abcd');
+    s.pasteAfter(); // 在 col=3 处插入
+    expect(cur(s).content).toBe('ab ab cd');
   });
 
   it('u 撤销编辑操作', () => {

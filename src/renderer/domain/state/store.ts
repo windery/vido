@@ -3,6 +3,7 @@
  * 组合 TaskListManager + 编辑器模式 + UI 状态
  */
 
+import type { CopyKind } from '../operations/task-crud';
 import { reactive } from 'vue';
 import { TaskListManager } from '../manager/task-list-manager';
 import { TaskList, taskMatchesSearch } from '../entities/task-list';
@@ -845,6 +846,7 @@ export class Store {
   deleteWordForward(): void { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.deleteWordForward()); logger.info('Store', 'delete word', { taskId: id, dir: 'forward' }); }
   deleteWordBackward(): void { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.deleteWordBackward()); logger.info('Store', 'delete word', { taskId: id, dir: 'backward' }); }
   deleteWordEnd(): void { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.deleteWordEnd()); logger.info('Store', 'delete word', { taskId: id, dir: 'end' }); }
+  deleteChangeWord(): void { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.deleteChangeWord()); logger.info('Store', 'delete word', { taskId: id, dir: 'change' }); }
   deleteToLineEnd(): void { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.deleteToLineEnd()); logger.info('Store', 'delete to line end', { taskId: id }); }
   deleteToLineStart(): void { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.deleteToLineStart()); logger.info('Store', 'delete to line start', { taskId: id }); }
   deleteToFirstLine(): void { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.deleteToFirstLine()); logger.info('Store', 'delete to first line', { taskId: id }); }
@@ -854,9 +856,14 @@ export class Store {
   swapCaseAtCursor(): void { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.swapCaseAtCursor()); logger.info('Store', 'swap case', { taskId: id }); }
 
   // 内容剪贴板（y 复制 / p 粘贴）
-  copyLine(): void { this.setContentClipboard(this.manager.copyText('line'), true); }
-  copyWord(): void { this.setContentClipboard(this.manager.copyText('word'), false); }
-  copyToLineEnd(): void { this.setContentClipboard(this.manager.copyText('toEnd'), false); }
+  copyLine(): void { this.copyMotion('line'); }
+  copyWord(): void { this.copyMotion('word'); }
+  copyToLineEnd(): void { this.copyMotion('toEnd'); }
+  /** y + motion：按行的范围（yy/ygg/yG）以整行模式进剪贴板，其余字符式 */
+  copyMotion(kind: CopyKind): void {
+    const linewise = kind === 'line' || kind === 'toFirstLine' || kind === 'toLastLine';
+    this.setContentClipboard(this.manager.copyText(kind), linewise);
+  }
   pasteAfter(): void { const cb = this.contentClipboard; if (cb) { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.pasteText(cb.text, cb.isLine, false)); logger.info('Store', 'paste content', { taskId: id }); } }
   pasteBefore(): void { const cb = this.contentClipboard; if (cb) { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.pasteText(cb.text, cb.isLine, true)); logger.info('Store', 'paste content', { taskId: id }); } }
   /** p/P 粘贴外部文本（系统剪贴板）：字符式多行切行插入 */

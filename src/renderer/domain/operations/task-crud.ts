@@ -243,84 +243,102 @@ export function moveCursorToLineEnd(list: TaskList): TaskList {
   return updateCursor(list, task.id, task.cursorLine || 0, lineLen);
 }
 
-const isWordChar = (c: string): boolean => c !== '' && !/\s/.test(c);
+/**
+ * vim 词字符类：同类连续字符组成一个词（vim 'iskeyword' 语义）。
+ * 0 空白 · 1 ASCII/其他标点符号 · 2 字母数字下划线 · 3 全角/中文标点 · 4 汉字 · 5 假名 · 6 谚文。
+ * 所以 foo.bar(baz) 是 5 个词，「中文句子，下一句」是 3 个词（标点自成一词）。
+ */
+export function charClass(c: string | undefined): number {
+  if (!c || /\s/.test(c)) return 0;
+  if (/[\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/.test(c)) return 3;
+  if (/\p{Script=Han}/u.test(c)) return 4;
+  if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(c)) return 5;
+  if (/\p{Script=Hangul}/u.test(c)) return 6;
+  if (/[\p{L}\p{N}_]/u.test(c)) return 2;
+  return 1;
+}
 
-/** vim w：跳到下一个词首（空白为分隔） */
+type Pos = { line: number; col: number };
+
+/** vim w 目标：下一个词首（可跨行；空行算一个词）；没有则 null */
+export function wordForwardPos(lines: string[], line: number, col: number): Pos | null {
+  const text = lines[line] || '';
+  let i = col;
+  if (i < text.length) {
+    const cls = charClass(text[i]);
+    if (cls !== 0) while (i < text.length && charClass(text[i]) === cls) i++;
+    while (i < text.length && charClass(text[i]) === 0) i++;
+    if (i < text.length) return { line, col: i };
+  }
+  for (let l = line + 1; l < lines.length; l++) {
+    const t = lines[l] || '';
+    if (t === '') return { line: l, col: 0 };
+    let j = 0;
+    while (j < t.length && charClass(t[j]) === 0) j++;
+    if (j < t.length) return { line: l, col: j };
+  }
+  return null;
+}
+
+/** vim b 目标：当前/上一个词首（可跨行；空行算一个词）；没有则 null */
+export function wordBackwardPos(lines: string[], line: number, col: number): Pos | null {
+  let l = line;
+  let i = Math.min(col, (lines[l] || '').length) - 1;
+  for (;;) {
+    const text = lines[l] || '';
+    while (i >= 0 && charClass(text[i]) === 0) i--;
+    if (i >= 0) {
+      const cls = charClass(text[i]);
+      while (i > 0 && charClass(text[i - 1]) === cls) i--;
+      return { line: l, col: i };
+    }
+    if (l === 0) return null;
+    l--;
+    if ((lines[l] || '') === '') return { line: l, col: 0 };
+    i = (lines[l] || '').length - 1;
+  }
+}
+
+/** vim e 目标：当前/下一个词的最后一个字符（至少前进一格，可跨行）；没有则 null */
+export function wordEndPos(lines: string[], line: number, col: number): Pos | null {
+  let l = line;
+  let i = col + 1;
+  while (l < lines.length) {
+    const text = lines[l] || '';
+    while (i < text.length && charClass(text[i]) === 0) i++;
+    if (i < text.length) {
+      const cls = charClass(text[i]);
+      while (i + 1 < text.length && charClass(text[i + 1]) === cls) i++;
+      return { line: l, col: i };
+    }
+    l++;
+    i = 0;
+  }
+  return null;
+}
+
+/** vim w：跳到下一个词首 */
 export function moveCursorWordForward(list: TaskList): TaskList {
   const task = list.selected;
   if (!task || task.status !== TaskState.CONTENT_NAVIGATION) return list;
-  const content = task.content || '';
-  const lines = content.split('\n');
-  let line = task.cursorLine || 0;
-  let col = task.cursorColumn || 0;
-
-  while (line < lines.length) {
-    const text = lines[line] || '';
-    // 跳过当前词
-    let i = col;
-    while (i < text.length && isWordChar(text[i])) i++;
-    // 跳过空白
-    while (i < text.length && /\s/.test(text[i])) i++;
-    if (i < text.length) return updateCursor(list, task.id, line, i);
-    line++;
-    col = 0;
-  }
-  return list;
+  const pos = wordForwardPos((task.content || '').split('\n'), task.cursorLine || 0, task.cursorColumn || 0);
+  return pos ? updateCursor(list, task.id, pos.line, pos.col) : list;
 }
 
-/** vim b：跳到上一个词首（空白为分隔） */
+/** vim b：跳到上一个词首 */
 export function moveCursorWordBackward(list: TaskList): TaskList {
   const task = list.selected;
   if (!task || task.status !== TaskState.CONTENT_NAVIGATION) return list;
-  const content = task.content || '';
-  const lines = content.split('\n');
-  let line = task.cursorLine || 0;
-  let col = task.cursorColumn || 0;
-
-  while (line >= 0) {
-    const text = lines[line] || '';
-    let i = Math.min(col, text.length) - 1;
-    // 跳过空白
-    while (i >= 0 && /\s/.test(text[i])) i--;
-    if (i < 0) {
-      if (line === 0) return list;
-      line--;
-      col = (lines[line] || '').length;
-      continue;
-    }
-    // 回退到词首
-    while (i > 0 && isWordChar(text[i - 1])) i--;
-    return updateCursor(list, task.id, line, i);
-  }
-  return list;
+  const pos = wordBackwardPos((task.content || '').split('\n'), task.cursorLine || 0, task.cursorColumn || 0);
+  return pos ? updateCursor(list, task.id, pos.line, pos.col) : list;
 }
 
-/** vim e：跳到当前词（或下一个词）的词尾 */
+/** vim e：跳到当前词（已在词尾则下一个词）的最后一个字符 */
 export function moveCursorWordEnd(list: TaskList): TaskList {
   const task = list.selected;
   if (!task || task.status !== TaskState.CONTENT_NAVIGATION) return list;
-  const content = task.content || '';
-  const lines = content.split('\n');
-  let line = task.cursorLine || 0;
-  let col = task.cursorColumn || 0;
-
-  while (line < lines.length) {
-    const text = lines[line] || '';
-    let i = col;
-    // 若处于空白，跳到当前行下一个词首
-    while (i < text.length && /\s/.test(text[i])) i++;
-    if (i < text.length) {
-      // 走到词尾后一字符，光标停在该位置
-      let j = i;
-      while (j < text.length && isWordChar(text[j])) j++;
-      return updateCursor(list, task.id, line, j);
-    }
-    // 当前行无词，跳到下一行开头
-    if (line >= lines.length - 1) break;
-    line++;
-    col = 0;
-  }
-  return list;
+  const pos = wordEndPos((task.content || '').split('\n'), task.cursorLine || 0, task.cursorColumn || 0);
+  return pos ? updateCursor(list, task.id, pos.line, pos.col) : list;
 }
 
 export function moveCursorToFirstLine(list: TaskList): TaskList {
@@ -390,24 +408,29 @@ export function deleteCharBeforeCursor(list: TaskList): TaskList {
   return list;
 }
 
-// ---- 词定位辅助（行内） ----
+// ---- 词定位辅助（行内，供 d/c/y + motion；返回列下标，end 为不含） ----
+/** dw/yw 终点：下一个词首；本行没有下一个词则到行尾 */
 function nextWordStartInLine(text: string, col: number): number {
-  let i = col;
-  while (i < text.length && isWordChar(text[i])) i++;
-  while (i < text.length && /\s/.test(text[i])) i++;
-  return i;
+  const pos = wordForwardPos([text], 0, col);
+  return pos ? pos.col : text.length;
 }
+/** de/ye 终点（不含）：e 目标字符的下一格；本行没有则到行尾 */
 function wordEndInLine(text: string, col: number): number {
+  const pos = wordEndPos([text], 0, col);
+  return pos ? pos.col + 1 : text.length;
+}
+/** cw 终点（不含）：光标在词内时只到当前词尾（vim 特例：cw 不吃词后空白）；在空白上同 dw */
+function changeWordEndInLine(text: string, col: number): number {
+  const cls = charClass(text[col]);
+  if (cls === 0) return nextWordStartInLine(text, col);
   let i = col;
-  while (i < text.length && /\s/.test(text[i])) i++;
-  while (i < text.length && isWordChar(text[i])) i++;
+  while (i < text.length && charClass(text[i]) === cls) i++;
   return i;
 }
+/** db/yb 起点：当前/上一个词首；本行没有则行首 */
 function wordStartInLine(text: string, col: number): number {
-  let i = col;
-  while (i > 0 && !isWordChar(text[i - 1])) i--;
-  while (i > 0 && isWordChar(text[i - 1])) i--;
-  return i;
+  const pos = wordBackwardPos([text], 0, col);
+  return pos ? pos.col : 0;
 }
 
 /** vim dw：删到下一个词首（行内无目标则删到行尾） */
@@ -433,6 +456,21 @@ export function deleteWordEnd(list: TaskList): TaskList {
   const line = task.cursorLine || 0, col = task.cursorColumn || 0;
   const text = lines[line] || '';
   const end = wordEndInLine(text, col);
+  if (end > col) {
+    lines[line] = text.slice(0, col) + text.slice(end);
+    return updateCursor(setLines(list, task, lines), task.id, line, col);
+  }
+  return list;
+}
+
+/** vim cw 的删除部分：词内只删到当前词尾（不含词后空白），随后由调用方进入插入 */
+export function deleteChangeWord(list: TaskList): TaskList {
+  const task = list.selected;
+  if (!task || task.status !== TaskState.CONTENT_NAVIGATION) return list;
+  const lines = linesOf(task);
+  const line = task.cursorLine || 0, col = task.cursorColumn || 0;
+  const text = lines[line] || '';
+  const end = changeWordEndInLine(text, col);
   if (end > col) {
     lines[line] = text.slice(0, col) + text.slice(end);
     return updateCursor(setLines(list, task, lines), task.id, line, col);
@@ -489,8 +527,9 @@ export function deleteToFirstLine(list: TaskList): TaskList {
   if (!task || task.status !== TaskState.CONTENT_NAVIGATION) return list;
   const lines = linesOf(task);
   const line = task.cursorLine || 0;
-  if (line <= 0) return list;
-  lines.splice(0, line);
+  // vim dgg 是按行操作：首行到光标行（含光标行）全部删除
+  lines.splice(0, line + 1);
+  if (lines.length === 0) lines.push('');
   return updateCursor(setLines(list, task, lines), task.id, 0, 0);
 }
 
@@ -547,17 +586,25 @@ export function swapCaseAtCursor(list: TaskList): TaskList {
   return updateCursor(setLines(list, task, lines), task.id, line, newCol);
 }
 
-/** 复制辅助：返回光标处要复制的文本（line=整行 / word=当前词 / toEnd=到行尾） */
-export function copyTextAtCursor(list: TaskList, kind: 'line' | 'word' | 'toEnd'): string {
+export type CopyKind = 'line' | 'word' | 'wordBack' | 'wordEnd' | 'toEnd' | 'toStart' | 'toFirstLine' | 'toLastLine';
+
+/** y + motion 复制范围与 d + motion 一致：yy 整行 / yw 到下一词首 / yb 到词首 / ye 到词尾 / y$ / y0 / ygg / yG（后两者按行） */
+export function copyTextAtCursor(list: TaskList, kind: CopyKind): string {
   const task = list.selected;
   if (!task) return '';
   const lines = linesOf(task);
   const line = task.cursorLine || 0, col = task.cursorColumn || 0;
   const text = lines[line] || '';
-  if (kind === 'line') return text;
-  if (kind === 'toEnd') return text.slice(col);
-  const end = wordEndInLine(text, col);
-  return text.slice(col, end);
+  switch (kind) {
+    case 'line': return text;
+    case 'toEnd': return text.slice(col);
+    case 'toStart': return text.slice(0, col);
+    case 'word': return text.slice(col, nextWordStartInLine(text, col));
+    case 'wordEnd': return text.slice(col, wordEndInLine(text, col));
+    case 'wordBack': return text.slice(wordStartInLine(text, col), col);
+    case 'toFirstLine': return lines.slice(0, line + 1).join('\n');
+    case 'toLastLine': return lines.slice(line).join('\n');
+  }
 }
 
 /** vim p / P：粘贴。isLine=整行模式（光标行下方/上方插入新行），否则光标后/前插入文本 */
