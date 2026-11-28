@@ -251,6 +251,8 @@ composables/
 
 **持久化（桌面应用原则：数据与配置一律落盘）**: 任务数据 `tasks.json` 与偏好 `prefs.json`（主题等）都经 IPC 落盘到 `<root>/data/`；dev 环境根目录为 `~/.vido-dev`、生产为 `~/.vido`（环境隔离，唯一来源 `src/main/paths.ts`）。渲染进程不得直接用 localStorage 存偏好——旧版 `vido.prefs.v1` 值在首次启动时自动迁移到磁盘。
 
+**安全边界（由测试守住：`src/main/__tests__/ipc-allowlist.test.ts`、`ipc-guard.test.ts`、`file-operations.test.ts`、`markdown.test.ts`）**：渲染进程只能经 preload 白名单通道读写 `tasks.json` / `prefs.json` 两个固定文件；主进程特权 IPC 都校验发送者是主窗口顶层帧上的应用页面；主窗口禁止导航离开应用；任务内容 Markdown 输出走允许列表净化（不加载图片、只保留 http/https/mailto 链接）；CSP 不允许内联脚本。新增 IPC 通道必须同时加入 preload 白名单并做发送者校验。
+
 ## Testing System
 
 ### API-Driven Testing (Primary Method)

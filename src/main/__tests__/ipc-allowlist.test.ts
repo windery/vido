@@ -40,3 +40,23 @@ describe('IPC 白名单', () => {
     expect(setOf('INVOKE_CHANNELS').has('open-win')).toBe(false);
   });
 });
+
+describe('index.html CSP', () => {
+  const html = readFileSync(join(root, 'index.html'), 'utf-8');
+  it('script-src 不含 unsafe-inline，也没有内联脚本（首帧主题走 public/boot-theme.js）', () => {
+    const csp = html.match(/Content-Security-Policy"\s+content="([^"]+)"/)?.[1] ?? '';
+    const scriptSrc = csp.split(';').map((d) => d.trim()).find((d) => d.startsWith('script-src')) ?? '';
+    expect(scriptSrc).toBe("script-src 'self'");
+    expect(csp).toContain("img-src 'self' data:");
+    for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
+      expect(m[1].includes('src=') || m[2].trim() === '', m[0].slice(0, 60)).toBe(true);
+    }
+  });
+});
+
+describe('preload 不暴露 on/off 与常驻 testAPI', () => {
+  it('没有 on/off；testAPI 只在 --vido-test-api 时挂载', () => {
+    expect(preload).not.toMatch(/\bon\(\.\.\.args|\boff\(/);
+    expect(preload).toMatch(/if \(process\.argv\.includes\('--vido-test-api'\)\) contextBridge\.exposeInMainWorld\('testAPI'/);
+  });
+});

@@ -44,5 +44,89 @@ export function renderMarkdown(content: string): string {
     });
     const result = marked.parse(preserved);
     const html = typeof result === 'string' ? result : result.toString();
-    return html.replace(/>\s+</g, '><').trim();
+    return sanitizeHtml(html.replace(/>\s+</g, '><').trim());
+}
+
+// ---------------------------------------------------------------------------
+// 输出净化：marked 的 link/image/autolink/表格等渲染不经过上面的 html() 钩子，
+// 所以对最终 HTML 再做一遍允许列表净化（标签、属性、链接协议都按白名单）。
+
+const ALLOWED_TAGS = new Set([
+    'P', 'BR', 'STRONG', 'EM', 'DEL', 'S', 'CODE', 'PRE', 'UL', 'OL', 'LI', 'BLOCKQUOTE',
+    'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'HR', 'A', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD', 'INPUT', 'SPAN',
+]);
+/** 各标签允许保留的属性（其余属性全部移除，含所有 on* 事件、style、src 等） */
+const ALLOWED_ATTRS: Record<string, string[]> = {
+    A: ['href', 'title'],
+    INPUT: ['type', 'checked', 'disabled'],
+    TH: ['align'],
+    TD: ['align'],
+    CODE: ['class'],
+};
+const SAFE_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+
+/** 按浏览器解析后的结果判定协议：编码/大小写/空白变体（&#106;avascript:、JaVaScRiPt:）都归一后再比对；
+ *  相对地址与锚点一律不保留（主窗口不允许导航，留着只会是死链或被利用） */
+export function isSafeHref(href: string): boolean {
+    try {
+        return SAFE_PROTOCOLS.has(new URL(href.trim()).protocol);
+    } catch {
+        return false;
+    }
+}
+
+/** 允许列表净化。template 内容是惰性文档：解析时不加载图片、不执行脚本 */
+export function sanitizeHtml(html: string): string {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    sanitizeChildren(tpl.content);
+    return tpl.innerHTML;
+}
+
+function sanitizeChildren(parent: ParentNode): void {
+    for (const node of Array.from(parent.childNodes)) {
+        if (node.nodeType === Node.COMMENT_NODE) {
+            node.remove();
+            continue;
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE) continue;
+        const el = node as Element;
+        const tag = el.tagName;
+        if (tag === 'IMG') {
+            // 图片不自动加载（远程图片会在打开任务时泄露 IP 与时间）：显示为文字占位
+            const alt = el.getAttribute('alt') || '';
+            el.replaceWith(document.createTextNode(`[image${alt ? `: ${alt}` : ''}]`));
+            continue;
+        }
+        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'TEMPLATE') {
+            el.remove();
+            continue;
+        }
+        if (!ALLOWED_TAGS.has(tag)) {
+            // 未知标签：保留文字内容，去掉标签本身
+            sanitizeChildren(el);
+            el.replaceWith(...Array.from(el.childNodes));
+            continue;
+        }
+        const keep = ALLOWED_ATTRS[tag] ?? [];
+        for (const attr of Array.from(el.attributes)) {
+            if (!keep.includes(attr.name)) el.removeAttribute(attr.name);
+        }
+        if (tag === 'A') {
+            const href = el.getAttribute('href');
+            if (href !== null && !isSafeHref(href)) el.removeAttribute('href');
+            if (el.hasAttribute('href')) el.setAttribute('rel', 'noopener noreferrer');
+        }
+        if (tag === 'INPUT') {
+            if (el.getAttribute('type') !== 'checkbox') {
+                el.remove();
+                continue;
+            }
+            el.setAttribute('disabled', '');
+        }
+        if (tag === 'CODE' && !/^language-[\w-]+$/.test(el.getAttribute('class') || '')) {
+            el.removeAttribute('class');
+        }
+        sanitizeChildren(el);
+    }
 }

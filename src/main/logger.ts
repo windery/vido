@@ -43,6 +43,24 @@ export function formatLogEntry(level: LogLevel, module: string, message: string,
   return line;
 }
 
+/** 渲染进程经 IPC 送来的日志：只接受结构化对象，规整字段，杜绝换行伪造日志行与超大写盘（字符串形式不接受） */
+export function sanitizeLogEntry(raw: unknown): LogEntry {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const level = (['DEBUG', 'INFO', 'WARN', 'ERROR'] as const).find((l) => l === r.level) ?? 'INFO';
+  const oneLine = (v: unknown, max: number) => String(v ?? '').replace(/[\r\n]+/g, ' ⏎ ').slice(0, max);
+  const module = /^[\w.-]{1,40}$/.test(String(r.module)) ? String(r.module) : 'Renderer';
+  let data: unknown = undefined;
+  if (r.data !== undefined && r.data !== null) {
+    try {
+      const json = JSON.stringify(r.data);
+      data = json && json.length <= 8_000 && typeof r.data === 'object' ? r.data : { data: oneLine(json, 8_000) };
+    } catch {
+      data = { data: '[unserializable]' };
+    }
+  }
+  return { level, module, message: oneLine(r.message, 2_000), data };
+}
+
 /** 当日日志文件路径：<root>/log/vido-YYYY-MM-DD.log（dev: ~/.vido-dev/log，prod: ~/.vido/log） */
 export function getLogFilePath(): string {
   const dateString = new Date().toISOString().split('T')[0];

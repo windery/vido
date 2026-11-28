@@ -36,3 +36,15 @@ describe('getLogFilePath', () => {
     expect(getLogFilePath()).toBe(path.join(os.homedir(), '.vido', 'log', `vido-${today}.log`));
   });
 });
+
+describe('sanitizeLogEntry — 渲染进程日志不能伪造日志行', () => {
+  it('消息里的换行被折叠、过长截断、非法 level/module 归一', async () => {
+    const { sanitizeLogEntry } = await import('../logger');
+    const e = sanitizeLogEntry({ level: 'FATAL', module: 'x y\n', message: 'a\n2026-01-01 [ERROR] [Fake] pwned' + 'z'.repeat(5000) });
+    expect(e.level).toBe('INFO');
+    expect(e.module).toBe('Renderer');
+    expect(e.message).not.toMatch(/[\r\n]/);
+    expect(e.message.length).toBeLessThanOrEqual(2000);
+    expect(sanitizeLogEntry('raw string').message).toBe('');
+  });
+});

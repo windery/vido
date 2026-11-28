@@ -2,36 +2,22 @@ import { ipcRenderer, contextBridge } from 'electron';
 
 // --------- Expose some API to the Renderer process ---------
 // 只放行应用实际用到的通道：渲染进程若被注入脚本（如粘贴进内容的恶意 HTML），也碰不到其他主进程能力
-const INVOKE_CHANNELS = new Set(['save-json-file', 'load-json-file', 'json-file-exists', 'delete-json-file', 'list-json-files']);
+const INVOKE_CHANNELS = new Set(['save-json-file', 'load-json-file']);
 const SEND_CHANNELS = new Set(['quit-app']);
-const ON_CHANNELS = new Set(['main-process-message']);
 
 function assertChannel(allowed: Set<string>, channel: string): void {
   if (!allowed.has(channel)) throw new Error(`IPC channel not allowed: ${channel}`);
 }
 
+// 不暴露 on/off：页面不需要监听主进程事件，也就不会拿到 Electron 原始 event 对象
 contextBridge.exposeInMainWorld('ipcRenderer', {
-  on(...args: Parameters<typeof ipcRenderer.on>) {
-    const [channel, listener] = args;
-    assertChannel(ON_CHANNELS, channel);
-    return ipcRenderer.on(channel, (event, ...args) =>
-      listener(event, ...args)
-    );
-  },
-  off(...args: Parameters<typeof ipcRenderer.off>) {
-    const [channel, ...omit] = args;
-    assertChannel(ON_CHANNELS, channel);
-    return ipcRenderer.off(channel, ...omit);
-  },
-  send(...args: Parameters<typeof ipcRenderer.send>) {
-    const [channel, ...omit] = args;
+  send(channel: string, ...args: unknown[]) {
     assertChannel(SEND_CHANNELS, channel);
-    return ipcRenderer.send(channel, ...omit);
+    return ipcRenderer.send(channel, ...args);
   },
-  invoke(...args: Parameters<typeof ipcRenderer.invoke>) {
-    const [channel, ...omit] = args;
+  invoke(channel: string, ...args: unknown[]) {
     assertChannel(INVOKE_CHANNELS, channel);
-    return ipcRenderer.invoke(channel, ...omit);
+    return ipcRenderer.invoke(channel, ...args);
   },
 });
 
@@ -54,7 +40,8 @@ contextBridge.exposeInMainWorld('vidoClipboard', {
 });
 
 // --------- Test API for keyboard simulation ---------
-contextBridge.exposeInMainWorld('testAPI', {
+// 只在后台测试实例挂载（主进程传 --vido-test-api），生产与普通 dev 窗口都不暴露
+if (process.argv.includes('--vido-test-api')) contextBridge.exposeInMainWorld('testAPI', {
   onKeyboardEvent: (callback: (data: { key: string }) => void) => {
     ipcRenderer.on('test-keyboard-event', (event, data) => callback(data));
   },

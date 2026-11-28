@@ -6,6 +6,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { ipcMain } from 'electron';
+import { randomBytes } from 'node:crypto';
 import { logger } from './logger';
 import { getVidoDataDir } from './paths';
 
@@ -30,22 +31,64 @@ function ensureVidoDataDir(): void {
   }
 }
 
-/**
- * 渲染进程只能读写数据目录下的扁平 *.json 文件：拒绝路径分隔符、`..`、隐藏文件名，
- * 防止越界写入/删除数据目录外的文件（path.join 会照单全收 ../）。
- */
+/** 渲染进程能读写的全部数据文件（固定文件名，渲染进程无法指定任何路径） */
+export const DATA_FILES = ['tasks.json', 'prefs.json'] as const;
+
+/** 把渲染进程传来的文件名映射到数据目录下的固定文件；名单外一律拒绝 */
 export function resolveDataFile(filename: unknown): string {
-  if (typeof filename !== 'string' || !/^[\w-][\w.-]*\.json$/.test(filename)) {
+  if (typeof filename !== 'string' || !(DATA_FILES as readonly string[]).includes(filename)) {
     throw new Error(`Invalid data file name: ${String(filename)}`);
   }
   return path.join(getVidoDataDir(), filename);
 }
 
-/** 原子写：先写同目录临时文件再 rename，写到一半崩溃/断电也不会留下半截 JSON 把任务数据弄坏 */
+/**
+ * 原子写：同目录随机名临时文件（wx 排他创建，不跟随已存在的同名路径）→ 写入并 fsync → rename 覆盖。
+ * - 目标已是符号链接（例如用户把 tasks.json 链到同步盘）：写到链接最终指向的文件并保留链接本身，
+ *   与旧版直接写入（跟随链接）的结果一致，不会把链接静默替换成普通文件、让同步目标停在旧版本；
+ * - 最终目标不是普通文件（目录、悬空链接等）：拒绝，原数据不动；
+ * - 任何一步失败都清理本次临时文件。
+ * 断电持久性只保证到「内容已 fsync + rename 原子替换」，不做目录 fsync。
+ */
 export function writeFileAtomic(filePath: string, content: string): void {
-  const tmp = `${filePath}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, content, 'utf8');
-  fs.renameSync(tmp, filePath);
+  let target = filePath;
+  let mode = 0o644;
+  const linkStat = lstatOrNull(filePath);
+  if (linkStat) {
+    if (linkStat.isSymbolicLink()) {
+      if (!fs.existsSync(filePath)) throw new Error(`Refusing to write through a dangling link: ${filePath}`);
+      target = fs.realpathSync(filePath);
+    }
+    const st = fs.statSync(target);
+    if (!st.isFile()) throw new Error(`Refusing to overwrite a non-regular file: ${target}`);
+    mode = st.mode & 0o777;
+  }
+  const tmp = path.join(path.dirname(target), `.${path.basename(target)}.${randomBytes(6).toString('hex')}.tmp`);
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(tmp, 'wx', mode);
+    fs.writeFileSync(fd, content, 'utf8');
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = undefined;
+    fs.renameSync(tmp, target);
+  } catch (error) {
+    if (fd !== undefined) fs.closeSync(fd);
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      /* 临时文件可能尚未创建 */
+    }
+    throw error;
+  }
+}
+
+function lstatOrNull(p: string): fs.Stats | null {
+  try {
+    return fs.lstatSync(p);
+  } catch {
+    return null;
+  }
 }
 
 /** 主进程建窗前同步读取主题偏好（首帧前套用，避免深浅色闪屏）；读不到一律 dark */
@@ -58,44 +101,36 @@ export function readThemePref(): 'light' | 'dark' {
   }
 }
 
+/** 发送者校验函数：由 main/index.ts 注入（只放行主窗口顶层帧上的应用页面） */
+export type SenderGuard = (frame: Electron.WebFrameMain | null | undefined) => boolean;
+
 /**
- * 初始化文件操作 IPC 处理器
+ * 初始化文件操作 IPC 处理器：只有渲染进程实际使用的读/写两个通道
  */
-export function initializeFileOperations(): void {
-  // 保存 JSON 文件
-  ipcMain.handle(
-    'save-json-file',
-    async (event, filename: string, data: any) => {
-      try {
-        ensureVidoDataDir();
-
-        const filePath = resolveDataFile(filename);
-
-        const jsonData = JSON.stringify(data, null, 2);
-        writeFileAtomic(filePath, jsonData);
-
-        logger.info('FileOperations', `Saved JSON file: ${filePath}`);
-        return { success: true, filePath };
-      } catch (error) {
-        logger.error('FileOperations', 'Failed to save JSON file', error);
-        return { success: false, error: (error as Error).message };
-      }
+export function initializeFileOperations(isTrusted: SenderGuard): void {
+  ipcMain.handle('save-json-file', async (event, filename: string, data: unknown) => {
+    try {
+      if (!isTrusted(event.senderFrame)) throw new Error('Untrusted IPC sender');
+      ensureVidoDataDir();
+      const filePath = resolveDataFile(filename);
+      writeFileAtomic(filePath, JSON.stringify(data, null, 2));
+      logger.info('FileOperations', `Saved JSON file: ${filePath}`);
+      return { success: true, filePath };
+    } catch (error) {
+      logger.error('FileOperations', 'Failed to save JSON file', error);
+      return { success: false, error: (error as Error).message };
     }
-  );
+  });
 
-  // 加载 JSON 文件
   ipcMain.handle('load-json-file', async (event, filename: string) => {
     try {
+      if (!isTrusted(event.senderFrame)) throw new Error('Untrusted IPC sender');
       const filePath = resolveDataFile(filename);
-
       if (!fs.existsSync(filePath)) {
         logger.info('FileOperations', `JSON file not found: ${filePath}`);
         return { success: true, data: null };
       }
-
-      const jsonData = fs.readFileSync(filePath, 'utf8');
-      const data = JSON.parse(jsonData);
-
+      const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
       logger.info('FileOperations', `Loaded JSON file: ${filePath}`);
       return { success: true, data };
     } catch (error) {
@@ -103,59 +138,4 @@ export function initializeFileOperations(): void {
       return { success: false, error: (error as Error).message };
     }
   });
-
-  // 检查 JSON 文件是否存在
-  ipcMain.handle('json-file-exists', async (event, filename: string) => {
-    try {
-      const filePath = resolveDataFile(filename);
-      const exists = fs.existsSync(filePath);
-
-      return { success: true, exists };
-    } catch (error) {
-      logger.error('FileOperations', 'Failed to check file existence', error);
-      return { success: false, error: (error as Error).message };
-    }
-  });
-
-  // 删除 JSON 文件
-  ipcMain.handle('delete-json-file', async (event, filename: string) => {
-    try {
-      const filePath = resolveDataFile(filename);
-
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
-        logger.info('FileOperations', `Deleted JSON file: ${filePath}`);
-      }
-
-      return { success: true };
-    } catch (error) {
-      logger.error('FileOperations', 'Failed to delete JSON file', error);
-      return { success: false, error: (error as Error).message };
-    }
-  });
-
-  // 列出所有 JSON 文件
-  ipcMain.handle('list-json-files', async (_event) => {
-    try {
-      const dataDir = getVidoDataDir();
-
-      if (!fs.existsSync(dataDir)) {
-        return { success: true, files: [] };
-      }
-
-      const files = fs.readdirSync(dataDir);
-      const jsonFiles = files.filter((file) => file.endsWith('.json'));
-
-      logger.info(
-        'FileOperations',
-        `Found ${jsonFiles.length} JSON files in ${dataDir}`
-      );
-      return { success: true, files: jsonFiles };
-    } catch (error) {
-      logger.error('FileOperations', 'Failed to list JSON files', error);
-      return { success: false, error: (error as Error).message };
-    }
-  });
-
-  logger.info('FileOperations', 'IPC handlers initialized');
 }

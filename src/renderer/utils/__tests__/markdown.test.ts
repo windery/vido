@@ -77,3 +77,54 @@ describe('renderMarkdown — 原始 HTML 不执行', () => {
     expect(html).not.toContain('&lt;br');
   });
 });
+
+describe('renderMarkdown — 输出允许列表净化（深审第 1 轮回归）', () => {
+  const dom = (md: string) => {
+    const div = document.createElement('div');
+    div.innerHTML = renderMarkdown(md);
+    return div;
+  };
+  const hrefs = (md: string) => Array.from(dom(md).querySelectorAll('a')).map((a) => a.getAttribute('href'));
+
+  it('脚本协议链接（含大小写、实体编码、data:、vbscript:）不保留 href', () => {
+    for (const md of [
+      '[x](javascript:alert(1))',
+      '[x](JaVaScRiPt:alert(1))',
+      '[x](&#106;avascript:alert(1))',
+      '[x]( javascript:alert(1))',
+      '[x](data:text/html,<script>alert(1)</script>)',
+      '[x](vbscript:msgbox)',
+      '<javascript:alert(1)>',
+      '[x][r]\n\n[r]: javascript:alert(1)',
+      '| a |\n|---|\n| [x](javascript:alert(1)) |',
+    ]) {
+      expect(hrefs(md).filter(Boolean), md).toEqual([]);
+    }
+  });
+
+  it('相对地址/锚点不保留（主窗口不导航）；http/https/mailto 保留并加 rel', () => {
+    expect(hrefs('[a](./x) [b](#top)').filter(Boolean)).toEqual([]);
+    const a = dom('[ok](https://example.com/p) <https://vido.dev> [m](mailto:a@b.c)').querySelectorAll('a');
+    expect(Array.from(a).map((x) => x.getAttribute('href'))).toEqual(['https://example.com/p', 'https://vido.dev', 'mailto:a@b.c']);
+    expect(a[0].getAttribute('rel')).toBe('noopener noreferrer');
+  });
+
+  it('图片不生成 <img>（远程图片不自动加载），显示为文字占位', () => {
+    const d = dom('![logo](https://tracker.example/p.png)\n\n| x |\n|---|\n| ![t](https://t.example/a.gif) |');
+    expect(d.querySelector('img')).toBeNull();
+    expect(d.textContent).toContain('[image: logo]');
+  });
+
+  it('只留白名单属性：事件、style、id 全部去掉；代码块、表格、任务列表照常', () => {
+    const d = dom('# T\n\n- [x] done\n\n```js\nconst a = "<b>";\n```\n\n| a | b |\n|:-|-:|\n| 1 | 2 |');
+    expect(d.querySelector('h1')?.textContent).toBe('T');
+    expect(d.querySelector('code.language-js')?.textContent).toContain('const a = "<b>";');
+    expect(d.querySelectorAll('td')).toHaveLength(2);
+    const box = d.querySelector('input');
+    expect(box?.getAttribute('type')).toBe('checkbox');
+    expect(box?.hasAttribute('disabled')).toBe(true);
+    for (const el of Array.from(d.querySelectorAll('*'))) {
+      for (const attr of Array.from(el.attributes)) expect(attr.name, el.tagName).not.toMatch(/^on|^style$|^src$|^id$/);
+    }
+  });
+});
