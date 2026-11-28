@@ -65,12 +65,6 @@ Vido 把任务列表当成一个 vim buffer 来编辑：`o` 新建、`dd` 删除
 - **macOS 15 及以上**：先双击打开一次并关掉提示，再进「系统设置 → 隐私与安全性」，在底部点**「仍要打开」**，输入密码确认
 - **macOS 14 及以下**：在「应用程序」里**右键 →「打开」**，再点「打开」
 
-如果提示「已损坏，无法打开」，在终端执行：
-
-```bash
-xattr -cr /Applications/Vido.app
-```
-
 ### Windows
 
 双击 `.exe` 安装，安装时可以选择安装目录。SmartScreen 提示时，点**「更多信息」→「仍要运行」**。
@@ -239,7 +233,7 @@ pnpm dev
 
 推送 `v*` 标签（如 `v0.2.8`）会触发 GitHub Actions，自动构建 macOS、Windows、Linux 全部架构的安装包，并以仓库根目录的 `RELEASE_NOTES.md` 作为发布说明创建 Release。也可以在 Actions 页面手动触发。
 
-默认出未签名包。macOS 打包后自动做 ad-hoc 签名，避免 Gatekeeper 直接判定「已损坏」；配置了正式的 Developer ID 证书后会跳过 ad-hoc 签名。
+默认不带正式的代码签名。macOS 打包后自动做 ad-hoc 签名，避免 Gatekeeper 直接判定「已损坏」；配置了正式的 Developer ID 证书后会跳过 ad-hoc 签名。
 
 ## 参与贡献
 
@@ -252,9 +246,9 @@ pnpm dev
 
 ## 常见问题
 
-**macOS 提示「无法验证开发者」或「已损坏」？**
+**macOS 提示「无法验证开发者」？**
 
-见 [macOS 安装](#macos)：放行一次，或执行 `xattr -cr /Applications/Vido.app`。
+见 [macOS 安装](#macos)：放行一次即可。
 
 **能换主题吗？**
 
