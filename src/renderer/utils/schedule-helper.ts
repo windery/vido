@@ -306,10 +306,12 @@ export function migrateSchedule(raw: any): Schedule | undefined {
 
   // 已经是新版格式直接构造返回
   if (['quick', 'time', 'weekly', 'range'].includes(oldType)) {
+    // 必须带上 repeat：加载与撤销/重做都经过这里，漏掉会在重启或按 u 后静默抹掉所有重复设置
     return new Schedule(oldType as ScheduleType, {
       quickTime: raw.quickTime,
       weeklyTime: raw.weeklyTime,
       rangeTime: raw.rangeTime,
+      repeat: raw.repeat,
     });
   }
 

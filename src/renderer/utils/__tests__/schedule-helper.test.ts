@@ -135,6 +135,19 @@ describe('isScheduleExpired', () => {
 });
 
 describe('migrateSchedule', () => {
+  it('新版格式往返不丢任何字段（含 repeat）——Schedule 新增字段时这里会失败，提醒同步 migrateSchedule', () => {
+    // 回归：曾漏传 repeat，重启加载或撤销后所有重复设置被静默抹掉
+    const full = new Schedule(ScheduleType.QUICK, {
+      quickTime: { date: '2026-11-28', time: '2026-11-28 09:00:00' },
+      weeklyTime: { days: [1], recurring: true },
+      rangeTime: { startDateTime: '2026-11-28 09:00:00', endDateTime: '2026-11-28 10:00:00' },
+      repeat: 'daily' as any,
+    });
+    const keys = Object.keys(full).filter((k) => (full as any)[k] !== undefined);
+    const migrated = migrateSchedule(JSON.parse(JSON.stringify(full)))!;
+    for (const k of keys) expect((migrated as any)[k], k).toEqual((full as any)[k]);
+  });
+
   it('returns undefined for null/undefined', () => {
     expect(migrateSchedule(null)).toBeUndefined();
     expect(migrateSchedule(undefined)).toBeUndefined();

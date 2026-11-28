@@ -1711,3 +1711,20 @@ describe('Store — o/O 新建后标题留空退出：撤回空任务', () => {
     expect(store.manager.list.items).toHaveLength(2);
   });
 });
+
+describe('Store — 撤销/重做保留日程重复（repeat）', () => {
+  it('在别的任务上 u / Ctrl-R 后，已设 repeat 的日程不丢', () => {
+    // 注意不用 createNewTask：新建任务处于标题编辑态，后续变更会并入同一条撤销记录
+    const store = new Store();
+    const a = new Task(1); a.title = 'A';
+    const b = new Task(2); b.title = 'B'; b.selected = true; b.status = TaskState.SELECTED;
+    store.manager = new TaskListManager(new TaskList([a, b]), 3);
+    store.updateTaskProperty(1, 'schedule', createTodaySchedule());
+    store.setScheduleRepeat(1, 'daily' as any);
+    store.toggleTaskCompletion(); // 作用在选中任务 B 上
+    store.undo();
+    store.redo();
+    store.undo();
+    expect(store.manager.list.items.find((t) => t.id === 1)!.schedule?.repeat).toBe('daily');
+  });
+});
