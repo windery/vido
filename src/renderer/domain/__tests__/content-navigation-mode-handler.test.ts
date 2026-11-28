@@ -1,385 +1,225 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { ContentNavigationModeHandler } from '../keyboard/content-navigation-mode-handler';
-import { readSystemClipboard } from '../../utils/clipboard';
+import { ContentEditModeHandler } from '../keyboard/content-edit-mode-handler';
+import { Store } from '../state/store';
+import { Task } from '../task';
+import { TaskList } from '../entities/task-list';
+import { EditorMode } from '../editor';
+import { positionToOffset } from '../operations/content-buffer';
+import { readSystemClipboard, writeSystemClipboard } from '../../utils/clipboard';
 
-// jsdom 无 navigator.clipboard：默认 null → p/P 回退内部 yank 缓冲
-vi.mock('../../utils/clipboard', () => ({
-  readSystemClipboard: vi.fn(() => null),
-  writeSystemClipboard: vi.fn(),
-}));
+vi.mock('../../utils/clipboard', () => ({ readSystemClipboard: vi.fn(() => null), writeSystemClipboard: vi.fn() }));
+vi.mock('../../utils/logger', () => ({ logger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
-function makeEvent(key: string): KeyboardEvent {
-  return new KeyboardEvent('keydown', { key, bubbles: true });
+let store: Store;
+let nav: ContentNavigationModeHandler;
+let edit: ContentEditModeHandler;
+const current = () => store.manager.list.selected!;
+function setup(text: string) {
+  const task = new Task(1);
+  task.selected = true;
+  task.content = text;
+  store.manager.list = new TaskList([task]);
+  store.transition('i');
+}
+function key(value: string, options: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent('keydown', { key: value, cancelable: true, ...options });
+  const handler = store.state.editorMode === EditorMode.CONTENT_EDIT ? edit : nav;
+  handler.handleKey(event, value, store, false);
+  return event;
+}
+function keys(sequence: string) { for (const value of sequence) key(value); }
+function insert(value: string) {
+  const task = current();
+  const offset = positionToOffset(task.content, { line: task.cursorLine, column: task.cursorColumn });
+  store.updateContentInput(task.id, task.content.slice(0, offset) + value + task.content.slice(offset), offset + value.length);
 }
 
-function makeCtrlEvent(key: string): KeyboardEvent {
-  return new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true });
-}
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.mocked(readSystemClipboard).mockReset().mockReturnValue(null);
+  store = new Store();
+  nav = new ContentNavigationModeHandler();
+  edit = new ContentEditModeHandler();
+});
+afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); nav.dispose(); });
 
-describe('ContentNavigationModeHandler', () => {
-  let handler: ContentNavigationModeHandler;
-  let mockTDM: any;
-  let cursorLine: number;
-  let cursorCol: number;
-  let selectedTask: any;
-
-  beforeEach(() => {
-    handler = new ContentNavigationModeHandler();
-
-    selectedTask = {
-      id: 1,
-      content: '',
-      selected: true,
-      status: 2, // TaskState.CONTENT_NAVIGATION
-      cursorLine: 0,
-      cursorColumn: 0,
-    };
-
-    cursorLine = 0;
-    cursorCol = 0;
-
-    mockTDM = {
-      getState: () => ({
-        editorMode: 4, // CONTENT_NAVIGATION
-        selectedTaskId: 1,
-        tasks: [selectedTask],
-      }),
-      getTaskDataState: () => ({
-        editorMode: 4,
-        selectedTaskId: 1,
-        tasks: [selectedTask],
-        isHelpVisible: false,
-        lastlineContent: '',
-        lastlineVisible: false,
-      }),
-      transition: vi.fn(() => ({ success: true })),
-      toggleHelp: vi.fn(),
-      moveCursorUp: vi.fn(),
-      moveCursorDown: vi.fn(),
-      moveCursorLeft: vi.fn(),
-      moveCursorRight: vi.fn(),
-      moveCursorToLineStart: vi.fn(),
-      moveCursorToLineEnd: vi.fn(),
-      moveCursorToFirstLine: vi.fn(),
-      moveCursorToLastLine: vi.fn(),
-      moveCursorWordForward: vi.fn(),
-      moveCursorWordBackward: vi.fn(),
-      moveCursorWordEnd: vi.fn(),
-      updateTaskCursorPosition: vi.fn((taskId, line, col) => {
-        cursorLine = line;
-        cursorCol = col;
-      }),
-      insertNewLineBelow: vi.fn(),
-      startVisual: vi.fn(),
-      endVisual: vi.fn(),
-      deleteVisual: vi.fn(),
-      copyVisual: vi.fn(),
-      changeVisual: vi.fn(),
-      pasteAfter: vi.fn(),
-      pasteBefore: vi.fn(),
-      pasteTextRaw: vi.fn(),
-      replaceVisual: vi.fn(),
-      getContentClipboard: vi.fn(() => null),
-      undo: vi.fn(),
-    };
+describe('content buffer keyboard sequences through real Store', () => {
+  it('enters NORMAL, then INSERT, then returns one scope at a time', () => {
+    setup('hello');
+    expect(store.state.editorMode).toBe(EditorMode.CONTENT_NAVIGATION);
+    keys('i'); insert('A'); key('Escape');
+    expect(current().content).toBe('Ahello');
+    expect(store.state.editorMode).toBe(EditorMode.CONTENT_NAVIGATION);
+    key('Escape'); expect(store.state.editorMode).toBe(EditorMode.COMMAND);
   });
-
-  describe('a — append (enter edit mode with cursor moved right)', () => {
-    it('transitions to CONTENT_EDIT mode', () => {
-      handler.handleKey(makeEvent('a'), 'a', mockTDM, false);
-      expect(mockTDM.transition).toHaveBeenCalledWith('a');
-    });
-
-    it('moves cursor one position right for append', () => {
-      selectedTask.content = 'hello';
-      selectedTask.cursorColumn = 0;
-
-      handler.handleKey(makeEvent('a'), 'a', mockTDM, false);
-
-      expect(cursorLine).toBe(0);
-      expect(cursorCol).toBe(1); // moved from 0 to 1
-    });
-
-    it('stays at line end when already at end of line', () => {
-      selectedTask.content = 'hi';
-      selectedTask.cursorColumn = 2; // at end of 'hi'
-
-      handler.handleKey(makeEvent('a'), 'a', mockTDM, false);
-
-      expect(cursorLine).toBe(0);
-      expect(cursorCol).toBe(2); // stays at end
-    });
-
-    it('moves cursor right from middle of word', () => {
-      selectedTask.content = 'hello world';
-      selectedTask.cursorColumn = 4; // on 'o' before space
-
-      handler.handleKey(makeEvent('a'), 'a', mockTDM, false);
-
-      expect(cursorCol).toBe(5); // moved to space position
-    });
+  it('handles multi-digit counts and explicit line addresses', () => {
+    setup(Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n'));
+    keys('10j'); expect(current().cursorLine).toBe(10);
+    keys('12G'); expect(current().cursorLine).toBe(11);
+    keys('3gg'); expect(current().cursorLine).toBe(2);
+    keys('G'); expect(current().cursorLine).toBe(29);
   });
-
-  describe('i — insert (enter edit mode at current position)', () => {
-    it('transitions to CONTENT_EDIT mode', () => {
-      handler.handleKey(makeEvent('i'), 'i', mockTDM, false);
-      expect(mockTDM.transition).toHaveBeenCalledWith('i');
-    });
-
-    it('does NOT move cursor position (inserts at current position)', () => {
-      selectedTask.content = 'hello';
-      selectedTask.cursorColumn = 2;
-
-      handler.handleKey(makeEvent('i'), 'i', mockTDM, false);
-
-      // i doesn't call updateTaskCursorPosition — inserts where cursor is
-      expect(mockTDM.updateTaskCursorPosition).not.toHaveBeenCalled();
-    });
+  it('deletes counted ranges as one change, then redoes the same change', () => {
+    setup('one two three four'); keys('d2w');
+    expect(current().content).toBe('three four');
+    keys('u'); expect(current().content).toBe('one two three four');
+    key('r', { ctrlKey: true }); expect(current().content).toBe('three four');
   });
-
-  describe('navigation keys', () => {
-    it('calls moveCursorUp on k', () => {
-      handler.handleKey(makeEvent('k'), 'k', mockTDM, false);
-      expect(mockTDM.moveCursorUp).toHaveBeenCalledTimes(1);
-    });
-
-    it('calls moveCursorDown on j', () => {
-      handler.handleKey(makeEvent('j'), 'j', mockTDM, false);
-      expect(mockTDM.moveCursorDown).toHaveBeenCalledTimes(1);
-    });
-
-    it('calls moveCursorLeft on h', () => {
-      handler.handleKey(makeEvent('h'), 'h', mockTDM, false);
-      expect(mockTDM.moveCursorLeft).toHaveBeenCalledTimes(1);
-    });
-
-    it('calls moveCursorRight on l', () => {
-      handler.handleKey(makeEvent('l'), 'l', mockTDM, false);
-      expect(mockTDM.moveCursorRight).toHaveBeenCalledTimes(1);
-    });
+  it('multiplies operator and motion counts', () => {
+    setup('a b c d e f g h'); keys('2d3w'); expect(current().content).toBe('g h');
   });
-
-  describe('word navigation', () => {
-    it('calls moveCursorWordForward on w', () => {
-      handler.handleKey(makeEvent('w'), 'w', mockTDM, false);
-      expect(mockTDM.moveCursorWordForward).toHaveBeenCalledTimes(1);
-    });
-
-    it('calls moveCursorWordBackward on b', () => {
-      handler.handleKey(makeEvent('b'), 'b', mockTDM, false);
-      expect(mockTDM.moveCursorWordBackward).toHaveBeenCalledTimes(1);
-    });
-
-    it('calls moveCursorWordEnd on e', () => {
-      handler.handleKey(makeEvent('e'), 'e', mockTDM, false);
-      expect(mockTDM.moveCursorWordEnd).toHaveBeenCalledTimes(1);
-    });
+  it('copies the same backward/end/line ranges that delete accepts', () => {
+    setup('one two\nthree'); keys('wyb');
+    expect(store.getContentClipboard()?.text).toBe('one ');
+    keys('yG'); expect(store.getContentClipboard()?.isLine).toBe(true);
+    expect(writeSystemClipboard).toHaveBeenCalled();
   });
-
-  describe('line boundaries', () => {
-    it('calls moveCursorToLineStart on 0', () => {
-      handler.handleKey(makeEvent('0'), '0', mockTDM, false);
-      expect(mockTDM.moveCursorToLineStart).toHaveBeenCalledTimes(1);
-    });
-
-    it('calls moveCursorToLineEnd on $', () => {
-      handler.handleKey(makeEvent('$'), '$', mockTDM, false);
-      expect(mockTDM.moveCursorToLineEnd).toHaveBeenCalledTimes(1);
-    });
+  it('groups cw deletion and replacement into one undo', () => {
+    setup('old value'); keys('cw'); insert('new'); key('Escape');
+    expect(current().content).toBe('new value');
+    keys('u'); expect(current().content).toBe('old value');
+    expect(store.state.editorMode).toBe(EditorMode.CONTENT_NAVIGATION);
+    key('r', { ctrlKey: true }); expect(current().content).toBe('new value');
   });
-
-  describe('scenario: navigate then append', () => {
-    it('navigate right then a positions cursor correctly', () => {
-      // 模拟用户在 "信息搜集" 中按 l 右移光标，再按 a 追加
-      selectedTask.content = '信息搜集';
-      selectedTask.cursorLine = 0;
-      selectedTask.cursorColumn = 1; // 光标在 "信" 后面
-
-      // 按 l 右移
-      handler.handleKey(makeEvent('l'), 'l', mockTDM, false);
-      expect(mockTDM.moveCursorRight).toHaveBeenCalledTimes(1);
-
-      // 手动把 mock 里的光标位置也更新一下（模拟 moveCursorRight 的效果）
-      selectedTask.cursorColumn = 2; // 光标移到 "息" 前面（位置 2）
-
-      // 按 a 进入编辑
-      handler.handleKey(makeEvent('a'), 'a', mockTDM, false);
-
-      // a 应该把光标移到位置 3（append：在 "息" 后面插入）
-      expect(cursorLine).toBe(0);
-      expect(cursorCol).toBe(3);
-    });
-
-    it('a at end of line does not move past content', () => {
-      selectedTask.content = 'hi';
-      selectedTask.cursorLine = 0;
-      selectedTask.cursorColumn = 2; // at end
-
-      handler.handleKey(makeEvent('a'), 'a', mockTDM, false);
-
-      expect(cursorCol).toBe(2); // stays at end
-    });
-
-    it('multiple lines: a moves cursor right within same line', () => {
-      selectedTask.content = 'line1\nline2\nline3';
-      selectedTask.cursorLine = 1;
-      selectedTask.cursorColumn = 2; // on 'n' of 'line2'
-
-      handler.handleKey(makeEvent('a'), 'a', mockTDM, false);
-
-      expect(cursorLine).toBe(1);
-      expect(cursorCol).toBe(3); // after 'n', before 'e2'
-    });
+  it('groups opening a line with its input', () => {
+    setup('first\nlast'); keys('o'); insert('middle'); key('Escape');
+    expect(current().content).toBe('first\nmiddle\nlast');
+    keys('u'); expect(current().content).toBe('first\nlast');
   });
-
-  describe('Escape', () => {
-    it('transitions out of content navigation', () => {
-      handler.handleKey(makeEvent('Escape'), 'Escape', mockTDM, false);
-      expect(mockTDM.transition).toHaveBeenCalledWith('Escape');
-    });
+  it('changes a whole line without joining its neighbours', () => {
+    setup('first\nsecond\nthird'); keys('jcc'); insert('new'); key('Escape');
+    expect(current().content).toBe('first\nnew\nthird');
+    keys('u'); expect(current().content).toBe('first\nsecond\nthird');
   });
-
-  describe('未绑定键', () => {
-    it('消费并保持当前状态，绝不退回 normal', () => {
-      const ok = handler.handleKey(makeEvent('q'), 'q', mockTDM, false);
-      expect(ok).toBe(true);
-      expect(mockTDM.transition).not.toHaveBeenCalled();
-    });
-
-    it('修饰键本身放行（不消费，浏览器默认行为）', () => {
-      const ok = handler.handleKey(makeEvent('Shift'), 'Shift', mockTDM, false);
-      expect(ok).toBe(false);
-      expect(mockTDM.transition).not.toHaveBeenCalled();
-    });
+  it('replays semantic changes at the new cursor location', () => {
+    setup('old next'); keys('ciw'); insert('new'); key('Escape'); keys('w.');
+    expect(current().content).toBe('new new');
+    keys('u'); expect(current().content).toBe('new next');
   });
-
-  describe('? — 打开完整键位参考（不退出导航）', () => {
-    it('calls toggleHelp', () => {
-      handler.handleKey(makeEvent('?'), '?', mockTDM, false);
-      expect(mockTDM.toggleHelp).toHaveBeenCalledWith('content');
-    });
-
-    it('does not transition out of navigation', () => {
-      handler.handleKey(makeEvent('?'), '?', mockTDM, false);
-      expect(mockTDM.transition).not.toHaveBeenCalled();
-    });
+  it('repeats ordinary insertion without replaying raw key events', () => {
+    setup('a b'); keys('i'); insert('中文'); key('Escape'); keys('w.');
+    expect(current().content).toBe('中文a 中文b');
   });
-
-  describe('Enter — vim normal 语义：下移一行，不退出导航', () => {
-    it('calls moveCursorDown', () => {
-      handler.handleKey(makeEvent('Enter'), 'Enter', mockTDM, false);
-      expect(mockTDM.moveCursorDown).toHaveBeenCalled();
-    });
-
-    it('does not transition out of navigation', () => {
-      handler.handleKey(makeEvent('Enter'), 'Enter', mockTDM, false);
-      expect(mockTDM.transition).not.toHaveBeenCalled();
-    });
+  it('does not replace the last change when only navigating or yanking', () => {
+    setup('abc def'); keys('xwyiw.'); expect(current().content).toBe('bc ef');
   });
-
-  describe('v/V/Ctrl+V 可视模式', () => {
-    function makeBlockTDM(): any {
-      return {
-        ...mockTDM,
-        getState: () => ({
-          editorMode: 4,
-          selectedTaskId: 1,
-          tasks: [selectedTask],
-          visual: { active: true, kind: 'block', anchorLine: 0, anchorCol: 0 },
-        }),
-      };
-    }
-
-    it('Ctrl+V 进块模式、v 进字符可视、V 进行可视（绝不退出导航）', () => {
-      handler.handleKey(makeCtrlEvent('v'), 'v', mockTDM, false);
-      expect(mockTDM.startVisual).toHaveBeenLastCalledWith('block');
-      handler.handleKey(makeEvent('v'), 'v', mockTDM, false);
-      expect(mockTDM.startVisual).toHaveBeenLastCalledWith('char');
-      handler.handleKey(makeEvent('V'), 'V', mockTDM, false);
-      expect(mockTDM.startVisual).toHaveBeenLastCalledWith('line');
-      expect(mockTDM.transition).not.toHaveBeenCalled();
-    });
-
-    it('块模式内 Esc 只退出块，不退出导航', () => {
-      handler.handleKey(makeEvent('Escape'), 'Escape', makeBlockTDM(), false);
-      expect(mockTDM.endVisual).toHaveBeenCalled();
-      expect(mockTDM.transition).not.toHaveBeenCalled();
-    });
-
-    it('块模式内 x/d 删除块、y 复制块', () => {
-      handler.handleKey(makeEvent('x'), 'x', makeBlockTDM(), false);
-      expect(mockTDM.deleteVisual).toHaveBeenCalledTimes(1);
-
-      handler.handleKey(makeEvent('d'), 'd', makeBlockTDM(), false);
-      expect(mockTDM.deleteVisual).toHaveBeenCalledTimes(2);
-
-      handler.handleKey(makeEvent('y'), 'y', makeBlockTDM(), false);
-      expect(mockTDM.copyVisual).toHaveBeenCalledTimes(1);
-    });
-
-    it('块模式内 c 删除块后进入插入', () => {
-      handler.handleKey(makeEvent('c'), 'c', makeBlockTDM(), false);
-      expect(mockTDM.changeVisual).toHaveBeenCalled();
-      expect(mockTDM.transition).toHaveBeenCalledWith('i');
-    });
-
-    it('块模式内移动键扩展选区（放行主 switch，不删块）', () => {
-      handler.handleKey(makeEvent('j'), 'j', makeBlockTDM(), false);
-      expect(mockTDM.moveCursorDown).toHaveBeenCalled();
-      expect(mockTDM.deleteVisual).not.toHaveBeenCalled();
-    });
-
-    it('块模式内未绑定键：退出块后按普通键继续', () => {
-      handler.handleKey(makeEvent('u'), 'u', makeBlockTDM(), false);
-      expect(mockTDM.endVisual).toHaveBeenCalled();
-      expect(mockTDM.undo).toHaveBeenCalled(); // 退出块后 u 正常撤销
-    });
-
-    it('块模式内 ? 打开内容键位帮助', () => {
-      handler.handleKey(makeEvent('?'), '?', makeBlockTDM(), false);
-      expect(mockTDM.toggleHelp).toHaveBeenCalledWith('content');
-    });
-
-    it('块模式内 p/P 用粘贴内容替换块（系统剪贴板优先，回退内部 yank）', async () => {
-      handler.handleKey(makeEvent('p'), 'p', makeBlockTDM(), false);
-      expect(mockTDM.replaceVisual).toHaveBeenCalledWith(''); // 无系统剪贴板 + 空内部缓冲 → 仅删除
-
-      (readSystemClipboard as any).mockReturnValueOnce(Promise.resolve('外部文本'));
-      handler.handleKey(makeEvent('P'), 'P', makeBlockTDM(), false);
-      await new Promise((r) => setTimeout(r, 0));
-      expect(mockTDM.replaceVisual).toHaveBeenCalledWith('外部文本');
-    });
+  it('does not replay stale changes after a visual edit', () => {
+    setup('abc def'); keys('xvdy.');
+    expect(current().content).toBe('c def');
+    expect(store.state.flashMessage).toBeTruthy();
   });
-
-  describe('p / P — 系统剪贴板优先粘贴', () => {
-    it('无系统剪贴板能力：回退内部 yank 缓冲', () => {
-      handler.handleKey(makeEvent('p'), 'p', mockTDM, false);
-      expect(mockTDM.pasteAfter).toHaveBeenCalledTimes(1);
-
-      handler.handleKey(makeEvent('P'), 'P', mockTDM, false);
-      expect(mockTDM.pasteBefore).toHaveBeenCalledTimes(1);
-    });
-
-    it('系统剪贴板有文本：p 粘贴该文本', async () => {
-      (readSystemClipboard as any).mockReturnValueOnce(Promise.resolve('外部复制文本'));
-      handler.handleKey(makeEvent('p'), 'p', mockTDM, false);
-      await new Promise((r) => setTimeout(r, 0));
-      expect(mockTDM.pasteTextRaw).toHaveBeenCalledWith('外部复制文本', false);
-      expect(mockTDM.pasteAfter).not.toHaveBeenCalled();
-    });
-
-    it('系统剪贴板为空：回退内部 yank 缓冲', async () => {
-      (readSystemClipboard as any).mockReturnValueOnce(Promise.resolve(''));
-      handler.handleKey(makeEvent('P'), 'P', mockTDM, false);
-      await new Promise((r) => setTimeout(r, 0));
-      expect(mockTDM.pasteBefore).toHaveBeenCalledTimes(1);
-    });
-
-    it('系统剪贴板读取失败：回退内部 yank 缓冲', async () => {
-      (readSystemClipboard as any).mockReturnValueOnce(Promise.reject(new Error('denied')));
-      handler.handleKey(makeEvent('p'), 'p', mockTDM, false);
-      await new Promise((r) => setTimeout(r, 0));
-      expect(mockTDM.pasteAfter).toHaveBeenCalledTimes(1);
-    });
+  it('rejects counted dot without accidentally editing', () => {
+    setup('abcd'); keys('x2.'); expect(current().content).toBe('bcd');
+    expect(store.state.contentCommand).toBe('');
+  });
+  it('discards repeat for non-contiguous editing across original text', () => {
+    setup('abc def'); keys('xi');
+    store.updateContentInput(1, 'bX def!', 7); key('Escape');
+    const result = current().content; keys('.'); expect(current().content).toBe(result);
+  });
+  it('truncates redo when a new edit follows undo', () => {
+    setup('abc'); keys('xxu'); keys('i'); insert('Z'); key('Escape');
+    key('r', { ctrlKey: true }); expect(current().content).toBe('Zbc');
+    keys('u'); expect(current().content).toBe('bc');
+  });
+  it.each(['d2', 'r', 'g'])('Esc cancels pending %s without exiting', pending => {
+    setup('abc'); keys(pending); expect(store.state.contentCommand).toBe(pending);
+    key('Escape'); expect(store.state.contentCommand).toBe('');
+    expect(store.state.editorMode).toBe(EditorMode.CONTENT_NAVIGATION);
+    expect(current().content).toBe('abc');
+  });
+  it('does not time out a partial command or reinterpret its invalid final key', () => {
+    setup('abc'); keys('g'); vi.advanceTimersByTime(2000); keys('x');
+    expect(current().content).toBe('abc');
+    expect(store.state.contentCommand).toBe('');
+  });
+  it('selects the current character immediately and includes both endpoints', () => {
+    setup('abc'); keys('v'); expect(store.getContentSelection()?.text).toBe('a');
+    keys('ly'); expect(store.getContentClipboard()?.text).toBe('ab');
+  });
+  it('changes a visual range as one transaction', () => {
+    setup('abc def'); keys('vlc'); insert('Z'); key('Escape');
+    expect(current().content).toBe('Zc def'); keys('u'); expect(current().content).toBe('abc def');
+  });
+  it('changes selected lines without merging the following line', () => {
+    setup('a\nb\nc'); keys('jVc'); insert('X'); key('Escape');
+    expect(current().content).toBe('a\nX\nc');
+    keys('u'); expect(current().content).toBe('a\nb\nc');
+  });
+  it('deletes whole lines in line visual mode', () => {
+    setup('a\n\nc'); keys('Vjd'); expect(current().content).toBe('c');
+    keys('u'); expect(current().content).toBe('a\n\nc');
+  });
+  it('deletes rectangular display columns across a wide character', () => {
+    setup('abc\na中d\nxyz'); keys('l'); key('v', { ctrlKey: true }); keys('jjd');
+    expect(current().content).toBe('ac\na d\nxz');
+  });
+  it('keeps graphemes intact and NORMAL h/l within a line', () => {
+    setup('👩🏽‍💻e\u0301\nz'); keys('x'); expect(current().content).toBe('e\u0301\nz');
+    keys('ll'); expect(current().cursorLine).toBe(0); expect(current().cursorColumn).toBe(0);
+    keys('rx'); expect(current().content).toBe('x\nz');
+  });
+  it('preserves desired column through short lines', () => {
+    setup('abcdef\nx\nabcdef'); keys('4ljj'); expect(current().cursorColumn).toBe(4);
+  });
+  it('IME cancellation does not leave INSERT', () => {
+    setup(''); keys('i'); store.setContentComposing(true);
+    const event = key('Escape', { isComposing: true });
+    expect(event.defaultPrevented).toBe(false);
+    expect(store.state.editorMode).toBe(EditorMode.CONTENT_EDIT);
+    store.setContentComposing(false); key('Escape');
+    expect(store.state.editorMode).toBe(EditorMode.CONTENT_NAVIGATION);
+  });
+  it('clamps after shortening content and remembers each task cursor', () => {
+    setup('abc\ndef'); const other = new Task(2); other.content = '123';
+    store.manager.list = new TaskList([...store.manager.list.items, other]);
+    keys('jl'); key('Escape'); store.selectTask(2); store.transition('i');
+    keys('l'); key('Escape'); store.selectTask(1); store.transition('i');
+    expect(current().cursorLine).toBe(1); expect(current().cursorColumn).toBe(1);
+    key('Escape'); store.updateTaskProperty(1, 'content', 'a'); store.transition('i');
+    expect(current().cursorLine).toBe(0); expect(current().cursorColumn).toBe(0);
+  });
+  it('unsupported insert in visual mode does not leave an active selection in INSERT', () => {
+    setup('abc'); keys('vi');
+    expect(store.state.editorMode).toBe(EditorMode.CONTENT_NAVIGATION);
+    expect(store.state.visual.active).toBe(true);
+  });
+  it('cancels delayed paste after leaving and re-entering the same scope', async () => {
+    setup('abc'); let finish!: (text: string) => void;
+    vi.mocked(readSystemClipboard).mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    keys('p'); key('Escape'); store.transition('i'); finish('X'); await Promise.resolve();
+    expect(current().content).toBe('abc');
+    expect(store.state.flashMessage).toContain('Paste cancelled');
+  });
+  it('cancels delayed paste if the cursor moves', async () => {
+    setup('abc'); let finish!: (text: string) => void;
+    vi.mocked(readSystemClipboard).mockReturnValue(new Promise(resolve => { finish = resolve; }));
+    keys('pl'); finish('PASTE'); await Promise.resolve();
+    expect(current().content).toBe('abc'); expect(store.state.flashMessage).toContain('Paste cancelled');
+  });
+  it('replaces a selection and undoes deletion plus paste together', () => {
+    setup('abc'); store.copyLine(); keys('vlp');
+    const changed = current().content; expect(changed).not.toBe('abc');
+    keys('u'); expect(current().content).toBe('abc');
+  });
+  it('preserves linewise yank when the system clipboard returns that same text', async () => {
+    setup('a\nb'); keys('yy');
+    vi.mocked(readSystemClipboard).mockReturnValue(Promise.resolve('a\n'));
+    keys('p'); await Promise.resolve();
+    expect(current().content).toBe('a\na\nb');
+  });
+  it('preserves empty lines in linewise copy and paste', () => {
+    setup('a\n\nb'); keys('2yyp'); expect(current().content).toBe('a\na\n\n\nb');
+  });
+  it('can copy and paste an entirely empty line', () => {
+    setup(''); keys('yyp'); expect(current().content).toBe('\n');
+  });
+  it('routes viewport commands exclusively to the content adapters', () => {
+    setup('abc'); const scroll = vi.fn(); const page = vi.fn();
+    nav.setScrollCallback(scroll); nav.setPageScrollCallback(page);
+    keys('zzztzb'); key('d', { ctrlKey: true }); key('u', { ctrlKey: true });
+    expect(scroll.mock.calls).toEqual([['center'], ['top'], ['bottom']]);
+    expect(page.mock.calls).toEqual([[1], [-1]]); expect(current().id).toBe(1);
   });
 });

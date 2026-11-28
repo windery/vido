@@ -149,7 +149,6 @@ export class CommandModeHandler implements ModeHandler {
           event.preventDefault();
           taskDataManager.transition('i');
           taskDataManager.startContentNavigation();
-          this.focusContentArea(selectedTaskId);
         }
         this.resetAll();
         return true;
@@ -518,13 +517,6 @@ export class CommandModeHandler implements ModeHandler {
     if (this.scrollCallback) {
       setTimeout(() => this.scrollCallback?.(mode), 10);
     }
-  }
-
-  private focusContentArea(selectedTaskId: number): void {
-    setTimeout(() => {
-      const el = document.querySelector(`[data-task-id="${selectedTaskId}"] .content-editor`);
-      if (el instanceof HTMLTextAreaElement) el.focus();
-    }, 50);
   }
 
   private focusCommandInput(): void {

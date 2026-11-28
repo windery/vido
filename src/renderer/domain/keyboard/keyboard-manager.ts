@@ -5,6 +5,7 @@
 
 import { logger } from '../../utils/logger';
 import { EditorMode } from '../editor';
+import type { ContentScrollMode } from './content-navigation-mode-handler';
 import { Store } from '../state/store';
 import { store } from '../state/store';
 import {
@@ -51,7 +52,16 @@ export class KeyboardManager {
     this.commandModeHandler.setPageScrollCallback(cb);
   }
 
+  setContentScrollCallback(cb: (mode: ContentScrollMode) => void): void {
+    this.contentNavigationModeHandler.setScrollCallback(cb);
+  }
+
+  setContentPageCallback(cb: (direction: 1 | -1) => void): void {
+    this.contentNavigationModeHandler.setPageScrollCallback(cb);
+  }
+
   handleKeyEvent(event: KeyboardEvent): void {
+    if (event.isComposing || event.keyCode === 229 || this.store.state.contentComposing) return;
     const currentState = this.store.getState();
     const activeElement = document.activeElement;
     const isInInputField =
