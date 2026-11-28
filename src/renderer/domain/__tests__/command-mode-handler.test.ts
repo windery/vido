@@ -332,3 +332,17 @@ describe('CommandModeHandler — 日历视图按键', () => {
     expect(tdm.moveCalendarDaySelection).toHaveBeenCalledWith(1);
   });
 });
+
+describe('CommandModeHandler — o/O 不吃计数', () => {
+  it('2o 只新建一条并只进入一次标题编辑（曾连建两条、模式被第二次 Enter 翻回 NORMAL）', () => {
+    const tdm = createMockTDM(makeTasks(2));
+    const h = new CommandModeHandler();
+    h.handleKey(makeEvent('2'), '2', tdm, false);
+    h.handleKey(makeEvent('o'), 'o', tdm, false);
+    expect(tdm.createNewTask).toHaveBeenCalledTimes(1);
+    expect(tdm.createNewTask).toHaveBeenCalledWith('', true);
+    expect(tdm.transition).toHaveBeenCalledTimes(1);
+    h.handleKey(makeEvent('O'), 'O', tdm, false);
+    expect(tdm.createNewTask).toHaveBeenLastCalledWith('', false);
+  });
+});

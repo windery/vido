@@ -66,6 +66,8 @@ export class Store {
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   /** o/O 新建、标题仍为空的任务 id：退出标题编辑时若仍为空则撤回这次新建 */
   private pendingNewTaskId: number | null = null;
+  /** 进入标题编辑时的原标题：给已有任务改名后按 Esc 用来还原 */
+  private titleEditOrigin: { id: number; title: string } | null = null;
   private flashTimer: ReturnType<typeof setTimeout> | null = null;
 
   afterChange(cb: () => void): void { this._onChange = cb; }
@@ -775,7 +777,36 @@ export class Store {
     this.changed();
     logger.info('Store', 'open task from calendar', { taskId: id });
   }
-  startTitleEditing(): void { this.manager.startTitleEditing(); this.changed(); }
+  startTitleEditing(): void {
+    const sel = this.manager.list.selected;
+    this.titleEditOrigin = sel ? { id: sel.id, title: sel.title } : null;
+    this.manager.startTitleEditing();
+    this.changed();
+  }
+
+  /** 退出标题编辑（已切回 NORMAL 后调用）。
+   *  - o/O 新建的任务：Esc 与 Enter 都保留已输入的标题（vim 的 o 是插入一行），只有留空才撤回这次新建；
+   *  - 给已有任务改名：Enter 保存，Esc 放弃本次修改回到原标题（与配置输入框 Esc 取消一致），本次编辑不留撤销记录。 */
+  finishTitleEditing(cancel: boolean): void {
+    const origin = this.titleEditOrigin;
+    this.titleEditOrigin = null;
+    const isNewDraft = this.pendingNewTaskId !== null;
+    if (this.discardEmptyNewTask() || isNewDraft || !cancel || !origin) return;
+    const task = this.manager.list.items.find((t) => t.id === origin.id);
+    if (!task || task.title === origin.title) return;
+    const top = this.history[this.historyIndex];
+    if (top && top.taskId === origin.id && top.before.some((t) => t.id === origin.id && t.title === origin.title)) {
+      // 本次编辑会话的输入已合并为一条记录：直接回到它之前并丢弃
+      this.history.splice(this.historyIndex);
+      this.historyIndex--;
+      this.restore(top.before);
+    } else {
+      this.manager.updateTaskProperty(origin.id, 'title', origin.title);
+    }
+    this.changed();
+    this.scheduleSave();
+    logger.info('Store', 'cancel title edit', { id: origin.id, title: origin.title });
+  }
   startContentNavigation(): void { this.setTaskStatus(TaskState.CONTENT_NAVIGATION); this.changed(); }
   setConfigState(id: number, s: string | undefined): void {
     // 关闭/切换配置 section 时清理残留的 nav 导航高亮

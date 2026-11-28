@@ -214,25 +214,13 @@ export class CommandModeHandler implements ModeHandler {
         this.resetAll();
         return true;
 
+      // o/O 不吃计数：只能同时编辑一个标题（2o 曾连建两条空任务，且第二次 Enter 把模式翻回 NORMAL，状态机分裂）
       case 'o':
-        event.preventDefault();
-        this.repeatAction(() => {
-          const task = taskDataManager.createNewTask('', true);
-          taskDataManager.transition('Enter');
-          taskDataManager.startTitleEditing();
-          return task;
-        }, count);
-        this.resetAll();
-        return true;
-
       case 'O':
         event.preventDefault();
-        this.repeatAction(() => {
-          const task = taskDataManager.createNewTask('', false);
-          taskDataManager.transition('Enter');
-          taskDataManager.startTitleEditing();
-          return task;
-        }, count);
+        taskDataManager.createNewTask('', key === 'o');
+        taskDataManager.transition('Enter');
+        taskDataManager.startTitleEditing();
         this.resetAll();
         return true;
 

@@ -1786,3 +1786,40 @@ describe('Store — 搜索过滤态：选中项永远是屏幕上看得见的', 
     expect(store.visibleTasks().some((x) => x.id === t.id)).toBe(true);
   });
 });
+
+describe('Store — 标题编辑退出：改名 Esc 放弃，新建 Esc 保留', () => {
+  let store: Store;
+  beforeEach(() => { store = makeStore(); });
+  const rename = (title: string) => {
+    store.transition('Enter');
+    store.startTitleEditing();
+    store.updateTaskProperty(1, 'title', title);
+  };
+
+  it('已有任务改名后 Esc：回到原标题，且不留撤销记录', () => {
+    store.updateTaskProperty(1, 'content', 'changed'); // 之前的一次变更
+    rename('Test WRONG');
+    store.transition('Escape');
+    store.finishTitleEditing(true);
+    expect(store.manager.list.items[0].title).toBe('Test');
+    store.undo(); // 撤销的是之前那次内容修改，而不是一条「改名又改回」的空记录
+    expect(store.manager.list.items[0].content).toBe('line1\nline2');
+  });
+
+  it('已有任务改名后 Enter：保存', () => {
+    rename('Renamed');
+    store.transition('Enter');
+    store.finishTitleEditing(false);
+    expect(store.manager.list.items[0].title).toBe('Renamed');
+  });
+
+  it('o 新建并输入后 Esc：保留输入的标题（vim 的 o 是插入一行）', () => {
+    const t = store.createNewTask('', true);
+    store.transition('Enter');
+    store.startTitleEditing();
+    store.updateTaskProperty(t.id, 'title', '买牛奶');
+    store.transition('Escape');
+    store.finishTitleEditing(true);
+    expect(store.manager.list.items.find((x) => x.id === t.id)?.title).toBe('买牛奶');
+  });
+});
