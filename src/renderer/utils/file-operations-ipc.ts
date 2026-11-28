@@ -33,7 +33,7 @@ export async function saveJsonFile(filename: string, data: any): Promise<void> {
     const result = await electronAPI.invoke('save-json-file', filename, data);
 
     if (result.success) {
-      logger.info('FileOperations', `Saved JSON file: ${filename}`);
+      logger.debug('FileOperations', `Saved JSON file: ${filename}`); // 主进程已记 INFO（含完整路径），此处不重复
     } else {
       throw new Error(result.error);
     }
@@ -69,7 +69,7 @@ export async function loadJsonFile(filename: string): Promise<any | null> {
     const result = await electronAPI.invoke('load-json-file', filename);
 
     if (result.success) {
-      logger.info('FileOperations', `Loaded JSON file: ${filename}`);
+      logger.debug('FileOperations', `Loaded JSON file: ${filename}`);
       return result.data;
     } else {
       throw new Error(result.error);

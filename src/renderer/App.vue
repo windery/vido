@@ -79,23 +79,7 @@ textarea {
 
 /* NOTE: Removed hover style overrides to prevent white background issues */
 
-/* Global scrollbar styling */
-::-webkit-scrollbar {
-  width: 8px;
-}
-
-::-webkit-scrollbar-track {
-  background: #2d2d2d;
-}
-
-::-webkit-scrollbar-thumb {
-  background: #424242;
-  border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: #4f4f4f;
-}
+/* 滚动条样式统一在 style.css（*::-webkit-scrollbar，走主题令牌，浅色主题不再是深灰滚动条） */
 
 /* Help Panel styles moved to HelpPanel.vue */
 </style>

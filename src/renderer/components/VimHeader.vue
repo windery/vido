@@ -162,7 +162,9 @@ const progressLabel = computed(() => `${props.completedTasksCount}/${props.filte
 }
 
 .progress-blocks {
-    letter-spacing: 1px;
+    /* ▰▱ 在等宽字体里靠回退字体绘制，12px 下只剩细条看不清，单独放大 */
+    font-size: 16px;
+    letter-spacing: 0;
     white-space: nowrap;
 }
 
@@ -172,7 +174,6 @@ const progressLabel = computed(() => `${props.completedTasksCount}/${props.filte
 
 .progress-blocks .off {
     color: var(--ln);
-    opacity: 0.65;
 }
 
 </style>
