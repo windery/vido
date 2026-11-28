@@ -2,9 +2,10 @@
   <div v-if="isLastLineVisible" class="vim-command-line">
     <span class="prompt-symbol">{{ getPromptSymbol() }}</span>
     <div class="input-wrap">
-      <span class="display-text" aria-hidden="true"><span class="typed">{{ displayValue }}</span><span v-if="suggestion" class="ghost">{{ suggestion }}</span></span>
+      <span ref="displayRef" class="display-text" aria-hidden="true"><span class="typed">{{ displayValue }}</span><span v-if="suggestion" class="ghost">{{ suggestion }}</span></span>
       <input v-model="lastlineContentWithSetter" ref="inputRef" class="command-input" :placeholder="inputPlaceholder"
         @keydown="handleAnyKeydown" @keydown.enter.prevent="handleEnterKey" @input="handleInput"
+        @keyup="syncDisplayScroll" @scroll="syncDisplayScroll"
         @compositionstart="handleCompositionStart" @compositionend="handleCompositionEnd" spellcheck="false"
         autocomplete="off" type="text" />
     </div>
@@ -31,6 +32,12 @@ onMounted(() => {
 });
 
 const inputRef = ref<HTMLInputElement | null>(null);
+const displayRef = ref<HTMLElement | null>(null);
+
+/** 长命令横向滚动时，渲染层跟随 input 的滚动位置（input 文本透明，只提供光标） */
+const syncDisplayScroll = () => {
+  if (inputRef.value && displayRef.value) displayRef.value.scrollLeft = inputRef.value.scrollLeft;
+};
 
 // 输入法组合状态追踪
 const isComposing = ref(false);
@@ -267,6 +274,7 @@ let tabSession: { mode: CompletionMode; candidates: string[]; index: number } | 
 const handleInput = () => {
   // 用户键入（非 Tab 补全）重置循环会话，回到首个候选预览
   tabSession = null;
+  nextTick(syncDisplayScroll);
 };
 
 /** 把候选应用到 schedule 参数：日期+时间阶段替换时间 token，其余直接取候选（候选含已输入前缀） */
@@ -367,6 +375,11 @@ onMounted(() => {
   font-size: inherit;
 }
 
+/* 文本只由渲染层绘制：input 聚焦时也必须保持透明，否则两层文字叠印、横向滚动时错位重影 */
+.display-text .typed {
+  color: var(--text-bright);
+}
+
 .display-text .ghost {
   color: var(--text-faint);
 }
@@ -390,10 +403,6 @@ onMounted(() => {
 .command-input::placeholder {
   color: var(--text-dim);
   font-style: italic;
-}
-
-.command-input:focus {
-  color: var(--text-bright);
 }
 
 .command-input:focus-visible {
