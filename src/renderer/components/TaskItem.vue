@@ -114,7 +114,7 @@
 
 <script setup lang="ts">
 import { ref, nextTick, watchEffect, computed } from 'vue';
-import { Task, TaskState, TaskPriority } from '../domain/task';
+import { Task, TaskState, TaskPriority, normalizeTag } from '../domain/task';
 import { REPEAT_LABEL } from '../domain/schedule';
 import { getScheduleDisplay, getScheduleDisplayText, isScheduleExpired, parseScheduleFromString } from '../utils/schedule-helper';
 import { getCurrentDate } from '../utils/date-formatter';
@@ -312,7 +312,7 @@ watchEffect(() => {
 const saveTagInput = () => {
   // 输入法选字确认的 Enter 不保存
   if (configComposing.value) return;
-  const val = tagInputValue.value.trim();
+  const val = normalizeTag(tagInputValue.value);
   if (val) {
     const tdm = useTaskState().taskDataManager;
     const currentTags = props.task.tags || [];

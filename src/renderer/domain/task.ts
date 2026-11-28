@@ -50,3 +50,8 @@ export enum TaskPriority {
   MEDIUM = 'P2',
   HIGH = 'P1',
 }
+
+/** 标签规范化：去首尾空白与前导 #（显示时统一加 #，用户习惯性输入 #backend 不应变成 ##backend）；空串表示无效 */
+export function normalizeTag(raw: string): string {
+  return raw.trim().replace(/^#+/, '').trim();
+}

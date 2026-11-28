@@ -4,7 +4,7 @@
 
 import { ModeHandler } from './base-handler';
 import { Store } from '../state/store';
-import { TaskPriority } from '../task';
+import { TaskPriority, normalizeTag } from '../task';
 import { logger } from '../../utils/logger';
 import { setTheme, prefs } from '../state/prefs';
 import { t } from '../../i18n';
@@ -76,8 +76,12 @@ export class LastLineModeHandler implements ModeHandler {
     command: string,
     taskDataManager: Store
   ): boolean {
-    const cmd = command.trim().toLowerCase();
-    const [baseCmd, ...args] = cmd.split(' ');
+    // 只有命令名大小写不敏感；参数保留原样（:new Fix OAuth2 Token、:t CamelTag 曾被强转成小写）
+    const trimmed = command.trim();
+    const baseCmd = (trimmed.split(/\s+/)[0] || '').toLowerCase();
+    const rest = trimmed.slice(baseCmd.length).trim();
+    const args = rest ? rest.split(/\s+/) : [];
+    const lowerArgs = args.map((a) => a.toLowerCase());
 
     switch (baseCmd) {
       case 'q':
@@ -98,17 +102,17 @@ export class LastLineModeHandler implements ModeHandler {
         taskDataManager.toggleHelp('command');
         return true;
       case 'sort':
-        taskDataManager.sortTasks(args[0] || 'title');
-        taskDataManager.setFlashMessage(t('flash.sorted', { type: args[0] || 'title' }));
+        taskDataManager.sortTasks(lowerArgs[0] || 'title');
+        taskDataManager.setFlashMessage(t('flash.sorted', { type: lowerArgs[0] || 'title' }));
         return true;
       case 'new':
-        taskDataManager.createNewTask(args.join(' ') || '', true);
+        taskDataManager.createNewTask(rest, true);
         return true;
       case 'delete':
         taskDataManager.deleteSelectedTask();
         return true;
       case 'schedule':
-        this.setTaskSchedule(args, taskDataManager);
+        this.setTaskSchedule(lowerArgs, taskDataManager);
         return true;
       case 'time':
         this.showTaskSchedule(taskDataManager);
@@ -118,7 +122,7 @@ export class LastLineModeHandler implements ModeHandler {
         return true;
       case 't':
       case 'tag':
-        this.setTaskTags(args, taskDataManager);
+        this.setTaskTags(rest, taskDataManager);
         return true;
       case 'theme':
         this.setTheme(args, taskDataManager);
@@ -298,7 +302,7 @@ export class LastLineModeHandler implements ModeHandler {
   }
 
   private setTaskTags(
-    args: string[],
+    rawTag: string,
     taskDataManager: Store
   ): void {
     const taskId = taskDataManager.getState().selectedTaskId;
@@ -312,12 +316,12 @@ export class LastLineModeHandler implements ModeHandler {
     );
     if (!task) return;
 
-    if (args.length === 0) {
+    const newTag = normalizeTag(rawTag);
+    if (!newTag) {
       const tags = task.tags?.join(', ') || '-';
       taskDataManager.setFlashMessage(t('flash.tagsShown', { tags }));
       logger.info('LastLineModeHandler', `Tags: ${tags}`);
     } else {
-      const newTag = args.join(' ');
       const currentTags = task.tags || [];
       if (!currentTags.includes(newTag)) {
         taskDataManager.updateTaskProperty(taskId, 'tags', [

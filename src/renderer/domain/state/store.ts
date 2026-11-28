@@ -790,7 +790,7 @@ export class Store {
   finishTitleEditing(cancel: boolean): void {
     const origin = this.titleEditOrigin;
     this.titleEditOrigin = null;
-    const isNewDraft = this.pendingNewTaskId !== null;
+    const isNewDraft = origin !== null && this.pendingNewTaskId === origin.id;
     if (this.discardEmptyNewTask() || isNewDraft || !cancel || !origin) return;
     const task = this.manager.list.items.find((t) => t.id === origin.id);
     if (!task || task.title === origin.title) return;
