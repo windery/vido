@@ -23,8 +23,7 @@ describe('Schedule', () => {
       });
       // new Date('2026-05-15 14:30:00') is parsed in V8/Chromium
       const text = s.getDisplayText();
-      expect(text).toContain('2026-05-15');
-      expect(text).toContain('14:30:00');
+      expect(text).toBe('2026-05-15 14:30'); // 展示不带秒
     });
 
     it('falls back to raw string for invalid date', () => {

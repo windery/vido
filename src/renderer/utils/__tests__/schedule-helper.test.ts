@@ -228,15 +228,17 @@ describe('getScheduleDisplay — 智能展示文案 + 提醒状态', () => {
     expect(getScheduleDisplay(dt('2026-05-09 09:00:00'), NOW).text).toBe('2026-05-09 09:00');
   });
 
-  it('昨天：Yesterday', () => {
+  it('昨天：Yesterday（有时刻带时刻）', () => {
     const r = getScheduleDisplay(date('2026-05-07'), NOW);
     expect(r.text).toBe('Yesterday');
     expect(r.status).toBe('overdue');
+    expect(getScheduleDisplay(dt('2026-05-07 09:00:00'), NOW).text).toBe('Yesterday 09:00');
   });
 
-  it('过期：状态 overdue', () => {
+  it('过期：状态 overdue；有时刻的过期日程保留时刻（不只剩日期）', () => {
     const r = getScheduleDisplay(date('2026-05-01'), NOW);
     expect(r.status).toBe('overdue');
+    expect(getScheduleDisplay(dt('2026-05-01 09:00:00'), NOW).text).toBe('2026-05-01 09:00');
   });
 
   it('未来 7 天内：显示具体日期（+时间），状态 upcoming', () => {

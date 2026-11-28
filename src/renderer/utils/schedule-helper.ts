@@ -444,12 +444,12 @@ export function getScheduleDisplay(
     // 明天也显示具体日期（统一：日期提示用日期，不用文字）
     text = timeStr ? `${dateStr} ${timeStr}` : dateStr;
   } else if (diff === -1) {
-    text = 'Yesterday';
+    text = timeStr ? `Yesterday ${timeStr}` : 'Yesterday';
   } else if (diff !== null && diff > 1 && diff <= 7) {
     // 未来一周内：直接显示具体日期（周几太不明显）
     text = timeStr ? `${dateStr} ${timeStr}` : dateStr;
   } else {
-    text = dateStr; // 远期：保持原始日期
+    text = timeStr ? `${dateStr} ${timeStr}` : dateStr; // 更早的过期 / 远期：原始日期（有时刻带时刻）
   }
   return { text, status };
 }

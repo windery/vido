@@ -18,11 +18,12 @@ export const en = {
     done: 'done',
   },
   mode: {
-    titleEdit: '-- TITLE EDIT -- (⏎ save)',
+    // 徽标已显示模式名，中间只放键位提示（不重复「-- X --」）
+    titleEdit: '⏎ save',
     contentEdit: '-- INSERT --',
-    contentNav: '-- CONTENT-NAV -- (hjkl move · i insert · v visual · ^V block · p paste · ? help)',
+    contentNav: 'hjkl move · i insert · v visual · ^V block · p paste · ? help',
     config: '-- CONFIG --',
-    // 键位详情在面板 footer/输入框 placeholder 展示，状态栏只报 section 名（徽标），不重复提示
+    // 配置面板键位提示统一在状态栏中间（面板内不放 footer），徽标显示当前 section
     configSchedule: 'j k nav · ⏎ select · x clear · ? help',
     configPriority: 'j k nav · ⏎ select · x clear · ? help',
     configTags: '1-9 tag · x delete · ⏎ add · ? help',
@@ -34,7 +35,8 @@ export const en = {
     calendarDay: 'h l day · j k task · ⏎ open · [ ] page · ? help',
     calendarDetail: 'j k task · ⏎ open · ? help',
     search: '-- SEARCH --',
-    command: '-- COMMAND -- (:w save · :q quit · ? help)',
+    // 命令行里 ? 是普通字符，帮助入口是 :help
+    command: ':w save · :q quit · :help · Tab complete',
     lastLine: '-- LAST-LINE --',
   },
   task: {
@@ -59,7 +61,6 @@ export const en = {
     noTags: 'No tags',
     tagPlaceholder: 'Type a tag, Enter to save',
     add: 'Add',
-    footer: '<kbd>H</kbd><kbd>L</kbd> sections · <kbd>j</kbd><kbd>k</kbd> nav · <kbd>⏎</kbd> select · <kbd>?</kbd> help',
   },
   content: {
     placeholder: '# Task content (markdown supported)',

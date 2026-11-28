@@ -606,13 +606,13 @@ watchEffect(() => {
    today=今天（柔绿）/ overdue=过期（柔红）/
    upcoming=未来7天内（柔琥珀）/ normal=远期（灰） */
 .meta-schedule.sch-today {
-    color: #7fbd90;
+    color: var(--sch-today);
 }
 .meta-schedule.sch-overdue {
-    color: #d99a9a;
+    color: var(--sch-overdue);
 }
 .meta-schedule.sch-upcoming {
-    color: #c9b576;
+    color: var(--sch-upcoming);
 }
 
 /* 重复标记：比日程文字更淡的辅助信息 */

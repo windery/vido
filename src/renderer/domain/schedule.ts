@@ -4,6 +4,10 @@ import {
   formatDateTime,
 } from '../utils/date-formatter';
 
+
+/** 展示用日期时间：YYYY-MM-DD HH:MM（存储格式带秒，展示不需要） */
+const displayDateTime = (d: Date): string => formatDateTime(d).slice(0, 16);
+
 export type ScheduleRepeat = 'daily' | 'weekly' | 'monthly' | 'yearly';
 
 export const REPEAT_LABEL: Record<ScheduleRepeat, string> = {
@@ -109,7 +113,7 @@ export class Schedule {
       const d = new Date(this.quickTime.time);
       return isNaN(d.getTime())
         ? this.quickTime.time
-        : formatDateTime(d);
+        : displayDateTime(d);
     }
     return '';
   }
@@ -126,7 +130,7 @@ export class Schedule {
     if (!rt) return '';
     const fmt = (s: string) => {
       const d = new Date(s);
-      return isNaN(d.getTime()) ? s : formatDateTime(d);
+      return isNaN(d.getTime()) ? s : displayDateTime(d);
     };
     const startStr = rt.startDateTime ? fmt(rt.startDateTime) : '';
     const endStr = rt.endDateTime ? fmt(rt.endDateTime) : '';
