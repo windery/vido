@@ -97,11 +97,13 @@ export const en = {
     saveFailed: 'Save failed! Data not written to disk',
     copied: 'Copied: {title}',
     pasted: 'Pasted: {title}',
+    nothingToPaste: 'Nothing to paste · yy copies a task',
   },
   help: {
     title: 'Help — Keybindings',
     footScroll: 'scroll',
     footNav: 'top/bottom',
+    footPage: 'half page',
     footClose: 'close',
     sections: [
       {
@@ -119,7 +121,7 @@ export const en = {
           { key: 'Space', desc: 'Toggle completion' },
           { key: 'f', desc: 'Toggle flag' },
           { key: 'dd', desc: 'Delete task' },
-          { key: 'yy / p', desc: 'Copy / paste task' },
+          { key: 'yy / p / P', desc: 'Copy / paste task below / above' },
           { key: 'u / Ctrl-R', desc: 'Undo / redo' },
           { key: 'Tab / Shift+Tab', desc: 'Indent as subtask / unindent' },
           { key: '/', desc: 'Search (n / N next / prev)' },

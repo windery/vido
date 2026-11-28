@@ -30,6 +30,12 @@ export function deleteSelected(list: TaskList): TaskList {
   const items = [...list.items] as Task[];
   const idx = items.findIndex((t) => t.selected);
   if (idx < 0) return list;
+  // 删除父任务：它的子任务升为顶级，而不是被上方无关的任务「收养」
+  if (items[idx].indent === 0) {
+    for (let i = idx + 1; i < items.length && items[i].indent > 0; i++) {
+      items[i] = { ...items[i], indent: 0 } as Task;
+    }
+  }
   items.splice(idx, 1);
   if (items.length > 0) {
     const newIdx = Math.min(idx, items.length - 1);
@@ -116,7 +122,9 @@ export function copySelected(list: TaskList): { list: TaskList; clipboard: Task 
   return { list, clipboard: copy };
 }
 
-export function pasteTask(list: TaskList, clipboard: Task | null): { list: TaskList; task?: Task } {
+/** p 粘贴到选中任务之后、P（before）粘贴到之前。不拆散子任务分组：
+ *  选中的是父任务时 p 落在它整组子任务之后；选中的是子任务时粘贴结果也是同组子任务（indent 1）。 */
+export function pasteTask(list: TaskList, clipboard: Task | null, before = false): { list: TaskList; task?: Task } {
   if (!clipboard) return { list };
   const task = new Task(nextId());
   task.title = clipboard.title;
@@ -131,8 +139,17 @@ export function pasteTask(list: TaskList, clipboard: Task | null): { list: TaskL
 
   const items = list.items.map((t) => ({ ...t, selected: false, status: TaskState.VIEWING })) as Task[];
   const idx = list.items.findIndex((t) => t.selected);
-  if (idx >= 0) items.splice(idx + 1, 0, task);
-  else items.push(task);
+  if (idx < 0) {
+    items.push(task);
+  } else {
+    const sel = items[idx];
+    task.indent = sel.indent > 0 ? 1 : 0;
+    let at = before ? idx : idx + 1;
+    if (!before && sel.indent === 0) {
+      while (at < items.length && items[at].indent > 0) at++; // 跳过父任务的整组子任务
+    }
+    items.splice(at, 0, task);
+  }
 
   return { list: new TaskList(items as Task[]), task };
 }

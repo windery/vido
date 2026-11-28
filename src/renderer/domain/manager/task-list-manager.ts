@@ -124,8 +124,8 @@ export class TaskListManager {
     this.clipboard = result.clipboard;
   }
 
-  pasteTask(): void {
-    const result = pasteTask(this.list, this.clipboard);
+  pasteTask(before = false): void {
+    const result = pasteTask(this.list, this.clipboard, before);
     this.list = result.list;
   }
 

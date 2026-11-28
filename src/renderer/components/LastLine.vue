@@ -189,7 +189,14 @@ const SCHEDULE_ARG_KEYWORDS = ['today', 'tomorrow', 'next week', ...WEEKDAY_WORD
 /** 纯日期未给时间时的默认时间（上午 10 点） */
 const DEFAULT_TIME = '10:00';
 
-type CompletionMode = 'command' | 'schedule-arg' | 'none';
+/** 其他命令的参数候选（:sort/:theme/:p/:priority 空格后 Tab 补全） */
+const SIMPLE_ARG_CANDIDATES: Record<string, string[]> = {
+  sort: ['title', 'priority', 'created', 'updated', 'completed'],
+  theme: ['dark', 'light'],
+  p: ['1', '2', '3', 'clear'],
+};
+
+type CompletionMode = 'command' | 'schedule-arg' | 'arg' | 'none';
 
 /** 解析当前补全上下文：命令名阶段（无空格）或 schedule 参数阶段（空格后） */
 function resolveCompletion(): { mode: CompletionMode; candidates: string[]; arg: string } {
@@ -203,11 +210,16 @@ function resolveCompletion(): { mode: CompletionMode; candidates: string[]; arg:
     if (!cmd) return { mode: 'none', candidates: [], arg: '' };
     return { mode: 'command', candidates: AVAILABLE_COMMANDS.filter((c) => c.startsWith(cmd)), arg: cmd };
   }
-  // 参数阶段：仅 schedule 有参数补全
+  // 参数阶段：schedule 有日期/时间专用补全，其余命令按固定候选前缀匹配
   const cmd = body.slice(0, spaceIdx).toLowerCase();
   const arg = body.slice(spaceIdx + 1);
   if (cmd === 'schedule') {
     return { mode: 'schedule-arg', candidates: getScheduleArgCandidates(arg), arg };
+  }
+  const simple = SIMPLE_ARG_CANDIDATES[cmd];
+  if (simple) {
+    const prefix = arg.toLowerCase();
+    return { mode: 'arg', candidates: simple.filter((c) => c.startsWith(prefix)), arg: prefix };
   }
   return { mode: 'none', candidates: [], arg: '' };
 }
@@ -298,6 +310,9 @@ const handleTabCompletion = () => {
   tabSession.index++;
   if (mode === 'command') {
     taskDataManager.updateLastlineContent(':' + candidate);
+  } else if (mode === 'arg') {
+    const cmd = content.substring(1).split(' ')[0];
+    taskDataManager.updateLastlineContent(`:${cmd} ${candidate}`);
   } else {
     taskDataManager.updateLastlineContent(':schedule ' + applyScheduleArgCompletion(arg, candidate));
   }

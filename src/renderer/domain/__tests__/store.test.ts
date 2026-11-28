@@ -1823,3 +1823,15 @@ describe('Store — 标题编辑退出：改名 Esc 放弃，新建 Esc 保留',
     expect(store.manager.list.items.find((x) => x.id === t.id)?.title).toBe('买牛奶');
   });
 });
+
+describe('Store — 空剪贴板 p', () => {
+  it('不改数据、不记 paste 日志，只提示 yy 复制', () => {
+    const store = makeStore();
+    const spy = vi.spyOn(logger, 'info');
+    expect(store.pasteTask()).toBe(false);
+    expect(store.manager.list.items).toHaveLength(1);
+    expect(spy.mock.calls.some((c) => c[1] === 'paste task')).toBe(false);
+    expect(store.state.flashMessage).toContain('yy');
+    spy.mockRestore();
+  });
+});

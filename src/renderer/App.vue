@@ -65,9 +65,9 @@ body {
   pointer-events: auto;
 }
 
-/* Disable mouse cursor and interactions globally */
+/* 纯键盘：全局禁用鼠标交互（防止误点打乱模态状态机），但不隐藏系统指针——
+   指针移进窗口就消失，多屏办公时会找不到鼠标 */
 * {
-  cursor: none !important;
   pointer-events: none !important;
 }
 

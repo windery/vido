@@ -307,11 +307,14 @@ export class CommandModeHandler implements ModeHandler {
         return true;
 
       case 'p':
+      case 'P': {
         event.preventDefault();
-        this.repeatAction(() => taskDataManager.pasteTask(), count);
-        taskDataManager.setFlashMessage(t('flash.pasted', { title: taskDataManager.selectedTask?.title || '' }));
+        let pasted = false;
+        this.repeatAction(() => { pasted = taskDataManager.pasteTask(key === 'P') || pasted; }, count);
+        if (pasted) taskDataManager.setFlashMessage(t('flash.pasted', { title: taskDataManager.selectedTask?.title || '' }));
         this.resetAll();
         return true;
+      }
 
       case 'u':
         event.preventDefault();

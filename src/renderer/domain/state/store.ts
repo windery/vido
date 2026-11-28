@@ -1000,12 +1000,18 @@ export class Store {
     logger.info('Store', 'sort tasks', { type, count: this.manager.list.items.length });
   }
   copySelectedTask(): void { this.manager.copySelectedTask(); }
-  pasteTask(): void {
-    const fromId = this.manager.clipboard?.sourceId;
-    this.mutate(() => this.manager.pasteTask());
+  /** p / P：粘贴 yy 复制的任务到选中任务之后 / 之前；剪贴板为空时只提示，不记数据变更。返回是否粘贴 */
+  pasteTask(before = false): boolean {
+    if (!this.manager.clipboard) {
+      this.setFlashMessage(t('flash.nothingToPaste'));
+      return false;
+    }
+    const fromId = this.manager.clipboard.sourceId;
+    this.mutate(() => this.manager.pasteTask(before));
     this.syncSelection();
     const selected = this.manager.list.selected;
-    logger.info('Store', 'paste task', { newId: selected?.id, fromId });
+    logger.info('Store', 'paste task', { newId: selected?.id, fromId, before });
+    return true;
   }
   exitContentNavigation(): void { this.setTaskStatus(TaskState.SELECTED); this.changed(); }
   transition(trigger: string, ctx?: any): any { const r = this._transition(trigger, ctx); this.changed(); return r; }

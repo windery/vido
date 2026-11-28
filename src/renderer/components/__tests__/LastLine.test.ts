@@ -172,6 +172,24 @@ describe('LastLine — 命令补全（灰色候选 + Tab 循环）', () => {
     expect(store.state.lastlineContent).toBe(':schedule'); // 循环回第一个
   });
 
+  it(':sort / :theme / :p 空格后 Tab 补全参数（灰色预览 + 循环）', async () => {
+    store.updateLastlineContent(':sort pr');
+    const wrapper = mount(LastLine);
+    await nextTick();
+    expect(wrapper.find('.ghost').text()).toBe('iority');
+    const input = wrapper.find('input');
+    await input.trigger('keydown', { key: 'Tab' });
+    expect(store.state.lastlineContent).toBe(':sort priority');
+
+    store.updateLastlineContent(':theme ');
+    await nextTick();
+    await input.trigger('input');
+    await input.trigger('keydown', { key: 'Tab' });
+    expect(store.state.lastlineContent).toBe(':theme dark');
+    await input.trigger('keydown', { key: 'Tab' });
+    expect(store.state.lastlineContent).toBe(':theme light');
+  });
+
   it('补全后键入新字符重置循环，回到首个候选', async () => {
     store.updateLastlineContent(':s');
     const wrapper = mount(LastLine);
@@ -292,8 +310,8 @@ describe('LastLine — schedule 参数补全（关键字/日期/时间）', () =
     expect(wrapper.find('.ghost').exists()).toBe(false);
   });
 
-  it('非 schedule 命令无参数补全', async () => {
-    store.updateLastlineContent(':sort ');
+  it('没有固定参数的命令（:new 标题）无参数补全', async () => {
+    store.updateLastlineContent(':new ');
     const wrapper = mount(LastLine);
     await nextTick();
     expect(wrapper.find('.ghost').exists()).toBe(false);
