@@ -41,7 +41,7 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-const TEXT_TOKENS = ['--text', '--text-muted', '--accent-text', '--p1', '--p2', '--p3', '--tag', '--flag', '--schedule', '--sch-today', '--sch-overdue', '--sch-upcoming'];
+const TEXT_TOKENS = ['--text', '--text-muted', '--text-dim', '--accent-text', '--p1', '--p2', '--p3', '--tag', '--flag', '--schedule', '--sch-today', '--sch-overdue', '--sch-upcoming'];
 const BACKGROUNDS = ['--bg', '--bg-content'];
 
 describe('主题对比度 ≥ 4.5:1', () => {

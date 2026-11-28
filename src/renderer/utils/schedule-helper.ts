@@ -131,6 +131,25 @@ export function parseRepeatKeyword(timeStr: string): { body: string; repeat: Sch
   return { body: trimmed, repeat: undefined };
 }
 
+/** 周几日程的起始日：days 里最近一个即将到来的那天（今天正是则今天），YYYY-MM-DD；无 days 返回 null */
+export function weeklyStartDate(schedule: Schedule, today: Date = new Date()): string | null {
+  const days = schedule.weeklyTime?.days;
+  if (!days?.length) return null;
+  const ahead = Math.min(...days.map((d) => (d - today.getDay() + 7) % 7));
+  const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + ahead);
+  return formatDate(d);
+}
+
+/** 给 Schedule 加上 repeat，统一成「具体起始日期 + 重复规则」：
+ *  周几日程先落到即将到来的那天（周几规则和 repeat 叠在一起时，列表、日历、存档各自理解不一致）；无日期时用今天兜底 */
+export function withRepeat(schedule: Schedule, repeat: ScheduleRepeat): Schedule {
+  if (schedule.type === ScheduleType.WEEKLY) {
+    const start = weeklyStartDate(schedule);
+    if (start) return new Schedule(ScheduleType.QUICK, { quickTime: { date: start }, repeat });
+  }
+  return applyRepeat(schedule, repeat);
+}
+
 /** 给 Schedule 应用 repeat；无日期时用今天兜底 */
 function applyRepeat(schedule: Schedule, repeat: ScheduleRepeat): Schedule {
   const body = schedule.getShortText();
@@ -256,7 +275,7 @@ export function parseScheduleFromString(timeStr: string): Schedule | null {
   }
   const base = parseScheduleBody(body);
   if (!base) return null;
-  return repeat ? applyRepeat(base, repeat) : base;
+  return repeat ? withRepeat(base, repeat) : base;
 }
 
 /** 重复规则是否在 cur 这天出现（base 为起始日；与日历展开同一判定） */

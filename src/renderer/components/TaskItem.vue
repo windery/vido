@@ -757,7 +757,7 @@ watchEffect(() => {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: var(--text-faint);
+  color: var(--text-dim); /* 提示文字也要 ≥ 4.5:1（--text-faint 在浅色底只有约 2.5:1） */
 }
 
 .config-sections-keys {

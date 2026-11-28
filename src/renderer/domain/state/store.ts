@@ -11,7 +11,7 @@ import { Task, TaskState } from '../task';
 import { EditorMode } from '../editor';
 import { StateMachine, deriveTaskState } from '../state-machine';
 import { logger } from '../../utils/logger';
-import { migrateSchedule } from '../../utils/schedule-helper';
+import { migrateSchedule, withRepeat } from '../../utils/schedule-helper';
 import { Schedule, ScheduleRepeat, ScheduleType } from '../schedule';
 import { getCurrentDate, formatDate, parseDate } from '../../utils/date-formatter';
 import { collectTasksInRange, calendarGridCells } from '../../utils/calendar';
@@ -69,6 +69,25 @@ export class Store {
   private pendingNewTaskId: number | null = null;
   /** 进入标题编辑时的原标题：给已有任务改名后按 Esc 用来还原 */
   private titleEditOrigin: { id: number; title: string } | null = null;
+  /** 草稿/改名开始前的历史检查点：取消时整体还原（任务列表 + 历史栈 + 位置），重做分支原样保留 */
+  private editCheckpoint: { items: Task[]; history: Store['history']; historyIndex: number } | null = null;
+
+  private takeEditCheckpoint(): void {
+    this.editCheckpoint = { items: this.snap(), history: this.history.slice(), historyIndex: this.historyIndex };
+  }
+
+  /** 回到检查点：本次草稿/改名产生的数据与撤销记录全部消失，之前能 Ctrl-R 的仍能 Ctrl-R */
+  private rollbackToEditCheckpoint(): boolean {
+    const cp = this.editCheckpoint;
+    this.editCheckpoint = null;
+    if (!cp) return false;
+    this.history = cp.history;
+    this.historyIndex = cp.historyIndex;
+    this.restore(cp.items);
+    this.changed();
+    this.scheduleSave();
+    return true;
+  }
   private flashTimer: ReturnType<typeof setTimeout> | null = null;
 
   afterChange(cb: () => void): void { this._onChange = cb; }
@@ -139,6 +158,8 @@ export class Store {
     });
     this.manager.list = new TaskList(normalized);
     this.syncSelection();
+    // 撤销/重做可能把选中还原到被搜索隐藏的任务上：落回可见集（屏幕上没有的任务不能被 dd/Space 作用到）
+    this.keepSelectionVisible();
   }
 
   /** 更新选中任务 status；进入文本编辑态时开新撤销会话，保证各次编辑独立成历史 */
@@ -420,6 +441,7 @@ export class Store {
   createNewTask(title?: string, after?: boolean): any {
     // 搜索过滤下新建：新任务不匹配搜索词，会在看不见的行里编辑——先退出过滤
     if (this.isSearchActive()) this.clearSearch();
+    if (!title) this.takeEditCheckpoint(); // 空草稿：取消时整体回到新建之前
     let result: any;
     this.mutate(() => { result = this.manager.createNewTask(title, after); });
     this.syncSelection();
@@ -429,25 +451,16 @@ export class Store {
   }
 
   /** 退出标题编辑时调用：o/O 新建后标题仍为空（且没写内容）就撤回这次新建，不留「[No title]」垃圾任务。
-   *  新建以来的历史都只涉及该任务时，直接回到新建前的快照并丢弃这些历史（u 不会再撤销一个看不见的空任务）；
-   *  否则按普通删除入历史。返回是否撤回。 */
+   *  回到新建前的检查点（列表 + 撤销历史），u 不会撤销一个看不见的空任务，之前的重做分支也不丢。返回是否撤回。 */
   discardEmptyNewTask(): boolean {
     const id = this.pendingNewTaskId;
     this.pendingNewTaskId = null;
     const task = this.manager.list.selected;
-    if (id === null || !task || task.id !== id || task.title.trim() !== '' || task.content.trim() !== '') return false;
-
-    let k = this.historyIndex;
-    while (k >= 0 && this.history[k].taskId === id && this.history[k].before.some((t) => t.id === id)) k--;
-    const created = this.history[k];
-    const onlyThisTask = !!created && created.taskId === id && !created.before.some((t) => t.id === id);
-    if (onlyThisTask) {
-      this.history.splice(k);
-      this.historyIndex = k - 1;
-      this.restore(created.before);
-      this.changed();
-      this.scheduleSave();
-    } else {
+    if (id === null || !task || task.id !== id || task.title.trim() !== '' || task.content.trim() !== '') {
+      if (id !== null) this.editCheckpoint = null; // 草稿已有内容：保留新建，检查点作废
+      return false;
+    }
+    if (!this.rollbackToEditCheckpoint()) {
       this.mutate(() => this.manager.deleteSelectedTask());
       this.syncSelection();
     }
@@ -459,6 +472,8 @@ export class Store {
     const id = task?.id;
     const title = task?.title;
     const visIdx = this.visibleTasks().findIndex((t) => t.selected);
+    // 只删屏幕上看得见的选中项：选中项被搜索隐藏时什么都不做（兜底，正常流程不会出现）
+    if (!task || visIdx < 0) return;
     this.mutate(() => {
       this.manager.deleteSelectedTask();
       this.keepSelectionVisible(visIdx); // 搜索态：落到下一个可见匹配，没有了就取消选中
@@ -498,12 +513,9 @@ export class Store {
       this.manager.updateTaskProperty(
         taskId,
         'schedule',
-        new Schedule(s.type, {
-          quickTime: s.quickTime,
-          weeklyTime: s.weeklyTime,
-          rangeTime: s.rangeTime,
-          repeat,
-        })
+        repeat
+          ? withRepeat(s, repeat) // 周几日程会先落成具体起始日期，保证列表/日历/存档同一含义
+          : new Schedule(s.type, { quickTime: s.quickTime, weeklyTime: s.weeklyTime, rangeTime: s.rangeTime })
       );
     });
     logger.info('Store', 'set schedule repeat', { taskId, repeat });
@@ -781,6 +793,8 @@ export class Store {
   startTitleEditing(): void {
     const sel = this.manager.list.selected;
     this.titleEditOrigin = sel ? { id: sel.id, title: sel.title } : null;
+    // 改名（非新建草稿）也先记检查点：Esc 放弃时连同本次的撤销记录一起还原
+    if (sel && this.pendingNewTaskId !== sel.id) this.takeEditCheckpoint();
     this.manager.startTitleEditing();
     this.changed();
   }
@@ -792,20 +806,17 @@ export class Store {
     const origin = this.titleEditOrigin;
     this.titleEditOrigin = null;
     const isNewDraft = origin !== null && this.pendingNewTaskId === origin.id;
-    if (this.discardEmptyNewTask() || isNewDraft || !cancel || !origin) return;
+    if (this.discardEmptyNewTask() || isNewDraft || !origin) return;
     const task = this.manager.list.items.find((t) => t.id === origin.id);
-    if (!task || task.title === origin.title) return;
-    const top = this.history[this.historyIndex];
-    if (top && top.taskId === origin.id && top.before.some((t) => t.id === origin.id && t.title === origin.title)) {
-      // 本次编辑会话的输入已合并为一条记录：直接回到它之前并丢弃
-      this.history.splice(this.historyIndex);
-      this.historyIndex--;
-      this.restore(top.before);
-    } else {
-      this.manager.updateTaskProperty(origin.id, 'title', origin.title);
+    if (!cancel || !task || task.title === origin.title) {
+      this.editCheckpoint = null; // 保存或没改：本次编辑照常留在历史里
+      return;
     }
-    this.changed();
-    this.scheduleSave();
+    if (!this.rollbackToEditCheckpoint()) {
+      this.manager.updateTaskProperty(origin.id, 'title', origin.title);
+      this.changed();
+      this.scheduleSave();
+    }
     logger.info('Store', 'cancel title edit', { id: origin.id, title: origin.title });
   }
   startContentNavigation(): void { this.setTaskStatus(TaskState.CONTENT_NAVIGATION); this.changed(); }
@@ -1016,6 +1027,8 @@ export class Store {
     const fromId = this.manager.clipboard.sourceId;
     this.mutate(() => this.manager.pasteTask(before));
     this.syncSelection();
+    // 搜索过滤下粘出来的副本若不匹配，会成为看不见的选中项：退出过滤让用户看到它
+    if (this.isSearchActive() && !this.visibleTasks().some((t) => t.selected)) this.clearSearch();
     const selected = this.manager.list.selected;
     logger.info('Store', 'paste task', { newId: selected?.id, fromId, before });
     return true;

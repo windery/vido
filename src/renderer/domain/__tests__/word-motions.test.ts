@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { charClass, wordForwardPos, wordBackwardPos, wordEndPos, copyTextAtCursor } from '../operations/task-crud';
+import {
+  charClass, wordForwardPos, wordBackwardPos, wordEndPos, copyTextAtCursor,
+  moveCursorWordEnd, moveCursorLeft, moveCursorRight, deleteCharAtCursor, deleteCharBeforeCursor,
+  replaceCharAtCursor, swapCaseAtCursor,
+} from '../operations/task-crud';
 import { TaskList } from '../entities/task-list';
 import { Task, TaskState } from '../task';
 
@@ -74,5 +78,46 @@ describe('y + motion 复制范围', () => {
     expect(copyTextAtCursor(l, 'toStart')).toBe('foo.bar ');
     expect(copyTextAtCursor(l, 'toFirstLine')).toBe('first\nfoo.bar baz');
     expect(copyTextAtCursor(l, 'toLastLine')).toBe('foo.bar baz\nlast');
+  });
+});
+
+describe('代理对字符（emoji、扩展区汉字）：移动与删除不劈开字符（审查第 1 轮回归）', () => {
+  const nav = (content: string, col: number) => {
+    const t = new Task(1);
+    t.content = content;
+    t.selected = true;
+    t.status = TaskState.CONTENT_NAVIGATION;
+    t.cursorColumn = col;
+    return new TaskList([t]);
+  };
+  const isWellFormed = (s: string) => !/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(s);
+
+  it('a😀 b：i → e → x 删掉完整的 😀，保存文本仍是合法 UTF-16', () => {
+    let l = nav('a😀 b', 0);
+    l = moveCursorWordEnd(l);
+    expect(l.selected!.cursorColumn).toBe(1); // 落在 😀 的起点，不是低代理项
+    l = deleteCharAtCursor(l);
+    expect(l.selected!.content).toBe('a b');
+    expect(isWellFormed(l.selected!.content)).toBe(true);
+  });
+
+  it('扩展区汉字 𠀀𠀁 是一个词；h/l/X 按整字移动删除', () => {
+    expect(wordEndPos(['𠀀𠀁 x'], 0, 0)).toEqual({ line: 0, col: 2 });
+    expect(wordForwardPos(['𠀀𠀁 x'], 0, 0)).toEqual({ line: 0, col: 5 });
+    let l = nav('a𠀀b', 1);
+    l = moveCursorRight(l);
+    expect(l.selected!.cursorColumn).toBe(3);
+    l = deleteCharBeforeCursor(l);
+    expect(l.selected!.content).toBe('ab');
+    l = nav('a𠀀b', 3);
+    l = moveCursorLeft(l);
+    expect(l.selected!.cursorColumn).toBe(1);
+  });
+
+  it('光标若停在代理对中间（旧数据）也先归一到字符起点再操作', () => {
+    const l = deleteCharAtCursor(nav('a😀b', 2));
+    expect(l.selected!.content).toBe('ab');
+    expect(isWellFormed(replaceCharAtCursor(nav('a😀b', 2), 'x').selected!.content)).toBe(true);
+    expect(isWellFormed(swapCaseAtCursor(nav('😀', 1)).selected!.content)).toBe(true);
   });
 });

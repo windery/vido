@@ -5,7 +5,7 @@
 import type { Task } from '../domain/task';
 import { ScheduleRepeat, ScheduleType } from '../domain/schedule';
 import { formatDate, parseDate } from './date-formatter';
-import { repeatMatches } from './schedule-helper';
+import { repeatMatches, weeklyStartDate } from './schedule-helper';
 
 export type CalendarGranularity = 'day' | 'week' | 'month';
 
@@ -106,7 +106,9 @@ export function collectTasksInRange(
   const e = formatDate(end);
   const map = new Map<string, Task[]>();
   for (const t of tasks) {
-    const dateStr = scheduleDate(t);
+    // 旧存档里「周几 + repeat」叠在一起的日程：以即将到来的那天为起始日按 repeat 展开（新数据已统一为日期 + repeat）
+    const legacyWeeklyRepeat = t.schedule?.type === ScheduleType.WEEKLY && t.schedule.repeat;
+    const dateStr = scheduleDate(t) ?? (legacyWeeklyRepeat ? weeklyStartDate(t.schedule!) : null);
     const dates = dateStr ? repeatDates(dateStr, t.schedule?.repeat, s, e) : weeklyDates(t, s, e);
     for (const ds of dates) {
       if (!map.has(ds)) map.set(ds, []);

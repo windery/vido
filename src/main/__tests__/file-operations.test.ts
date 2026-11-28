@@ -5,6 +5,25 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn() } }));
+// 故障注入：模拟写到一半磁盘满（写临时文件 fd 时抛错）与 rename 失败
+const failures = vi.hoisted(() => ({ write: false, rename: false }));
+vi.mock('fs', async (importOriginal) => {
+  const real = await importOriginal<typeof import('fs')>();
+  return {
+    ...real,
+    writeFileSync: (...args: Parameters<typeof real.writeFileSync>) => {
+      if (failures.write) {
+        real.writeFileSync(args[0], 'partial-'); // 往正在写的目标先写进半截内容，再失败（直接覆写实现会因此毁掉旧文件）
+        throw new Error('ENOSPC: disk full');
+      }
+      return real.writeFileSync(...args);
+    },
+    renameSync: (...args: Parameters<typeof real.renameSync>) => {
+      if (failures.rename) throw new Error('EXDEV: rename failed');
+      return real.renameSync(...args);
+    },
+  };
+});
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vido-fileops-'));
 vi.mock('../paths', () => ({ getVidoDataDir: () => tmpRoot }));
 
@@ -62,6 +81,35 @@ describe('writeFileAtomic — 原子、排他临时文件、保留链接', () =>
     fs.mkdirSync(asDir);
     expect(() => writeFileAtomic(asDir, 'x')).toThrow();
     expect(fs.statSync(asDir).isDirectory()).toBe(true);
+    expect(tmpLeft(dir)).toEqual([]);
+  });
+
+  it('写到一半失败：旧 tasks.json 字节完整保留，错误抛出，临时文件被清理', () => {
+    const dir = fresh();
+    const f = path.join(dir, 'tasks.json');
+    const old = JSON.stringify({ tasks: [{ id: 1, title: '旧数据' }] });
+    fs.writeFileSync(f, old);
+    failures.write = true;
+    try {
+      expect(() => writeFileAtomic(f, '{"tasks":[]}')).toThrow(/ENOSPC/);
+    } finally {
+      failures.write = false;
+    }
+    expect(fs.readFileSync(f, 'utf8')).toBe(old);
+    expect(tmpLeft(dir)).toEqual([]);
+  });
+
+  it('rename 失败：错误向上传播，旧文件不变，临时文件被清理', () => {
+    const dir = fresh();
+    const f = path.join(dir, 'tasks.json');
+    fs.writeFileSync(f, 'old');
+    failures.rename = true;
+    try {
+      expect(() => writeFileAtomic(f, 'new')).toThrow(/rename failed/);
+    } finally {
+      failures.rename = false;
+    }
+    expect(fs.readFileSync(f, 'utf8')).toBe('old');
     expect(tmpLeft(dir)).toEqual([]);
   });
 

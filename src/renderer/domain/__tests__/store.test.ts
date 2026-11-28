@@ -1835,3 +1835,74 @@ describe('Store — 空剪贴板 p', () => {
     spy.mockRestore();
   });
 });
+
+describe('Store — 审查第 1 轮回归：取消草稿/改名不冲掉重做；撤销/粘贴后搜索态不选中隐藏任务', () => {
+  function abStore(): Store {
+    const store = new Store();
+    const a = new Task(1); a.title = 'Alpha'; a.selected = true; a.status = TaskState.SELECTED;
+    const b = new Task(2); b.title = 'Beta';
+    store.manager = new TaskListManager(new TaskList([a, b]), 3);
+    store.syncSelection();
+    return store;
+  }
+  const ids = (s: Store) => s.manager.list.items.map((t) => t.id);
+
+  it('dd → u → O → Esc（空草稿）→ Ctrl-R：仍能重做那次删除', () => {
+    const s = abStore();
+    s.deleteSelectedTask();
+    s.undo();
+    expect(ids(s)).toEqual([1, 2]);
+    s.createNewTask('', false);
+    s.transition('Enter');
+    s.startTitleEditing();
+    s.transition('Escape');
+    s.finishTitleEditing(true);
+    expect(ids(s)).toEqual([1, 2]);
+    s.redo();
+    expect(ids(s)).toEqual([2]);
+  });
+
+  it('dd → u → 改名 → Esc 放弃 → Ctrl-R：仍能重做那次删除', () => {
+    const s = abStore();
+    s.deleteSelectedTask();
+    s.undo();
+    s.transition('Enter');
+    s.startTitleEditing();
+    s.updateTaskProperty(1, 'title', 'Alpha WRONG');
+    s.transition('Escape');
+    s.finishTitleEditing(true);
+    expect(s.manager.list.items[0].title).toBe('Alpha');
+    s.redo();
+    expect(ids(s)).toEqual([2]);
+  });
+
+  it('选中 Alpha 按 f → 搜索 Beta → u → dd：删的是屏幕上的 Beta，不是隐藏的 Alpha', () => {
+    const s = abStore();
+    s.toggleFlag();
+    s.state.lastlineContent = '/Beta';
+    s.applySearch();
+    s.undo();
+    expect(s.visibleTasks().some((t) => t.selected)).toBe(true);
+    s.deleteSelectedTask();
+    expect(ids(s)).toEqual([1]);
+  });
+
+  it('yy Alpha → 搜索无匹配 → P：退出过滤，粘出的副本看得见且被选中', () => {
+    const s = abStore();
+    s.copySelectedTask();
+    s.state.lastlineContent = '/zzz';
+    s.applySearch();
+    expect(s.pasteTask(true)).toBe(true);
+    expect(s.state.lastlineContent).toBe('');
+    const sel = s.manager.list.selected!;
+    expect(sel.title).toBe('Alpha');
+    expect(sel.id).not.toBe(1);
+  });
+
+  it('选中项被搜索隐藏时 dd 什么都不做（兜底）', () => {
+    const s = abStore();
+    s.state.lastlineContent = '/Beta'; // 不调用 applySearch：模拟选中仍停在隐藏的 Alpha
+    s.deleteSelectedTask();
+    expect(ids(s)).toEqual([1, 2]);
+  });
+});
