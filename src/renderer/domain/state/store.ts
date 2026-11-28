@@ -64,6 +64,8 @@ export class Store {
   /** 命令/搜索历史（含 : 或 / 前缀，vim 语义：成功执行的才入栈），供 lastline ↑/↓ 浏览 */
   private lastlineHistory: string[] = [];
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** o/O 新建、标题仍为空的任务 id：退出标题编辑时若仍为空则撤回这次新建 */
+  private pendingNewTaskId: number | null = null;
   private flashTimer: ReturnType<typeof setTimeout> | null = null;
 
   afterChange(cb: () => void): void { this._onChange = cb; }
@@ -386,8 +388,36 @@ export class Store {
     let result: any;
     this.mutate(() => { result = this.manager.createNewTask(title, after); });
     this.syncSelection();
+    this.pendingNewTaskId = title ? null : result.id;
     logger.info('Store', 'create task', { id: result.id, title: result.title });
     return result;
+  }
+
+  /** 退出标题编辑时调用：o/O 新建后标题仍为空（且没写内容）就撤回这次新建，不留「[No title]」垃圾任务。
+   *  新建以来的历史都只涉及该任务时，直接回到新建前的快照并丢弃这些历史（u 不会再撤销一个看不见的空任务）；
+   *  否则按普通删除入历史。返回是否撤回。 */
+  discardEmptyNewTask(): boolean {
+    const id = this.pendingNewTaskId;
+    this.pendingNewTaskId = null;
+    const task = this.manager.list.selected;
+    if (id === null || !task || task.id !== id || task.title.trim() !== '' || task.content.trim() !== '') return false;
+
+    let k = this.historyIndex;
+    while (k >= 0 && this.history[k].taskId === id && this.history[k].before.some((t) => t.id === id)) k--;
+    const created = this.history[k];
+    const onlyThisTask = !!created && created.taskId === id && !created.before.some((t) => t.id === id);
+    if (onlyThisTask) {
+      this.history.splice(k);
+      this.historyIndex = k - 1;
+      this.restore(created.before);
+      this.changed();
+      this.scheduleSave();
+    } else {
+      this.mutate(() => this.manager.deleteSelectedTask());
+      this.syncSelection();
+    }
+    logger.info('Store', 'discard empty task', { id });
+    return true;
   }
   deleteSelectedTask(): void {
     const task = this.manager.list.selected;

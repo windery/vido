@@ -1643,3 +1643,71 @@ describe('Store — vim * / # 词搜索', () => {
     expect(s.manager.list.selected?.id).toBe(3);
   });
 });
+
+describe('Store — o/O 新建后标题留空退出：撤回空任务', () => {
+  let store: Store;
+  const openNew = () => {
+    store.createNewTask('', true);
+    store.transition('Enter');
+    store.startTitleEditing();
+  };
+  const exitEdit = (key = 'Escape') => {
+    store.transition(key);
+    return store.discardEmptyNewTask();
+  };
+
+  beforeEach(() => {
+    store = makeStore();
+  });
+
+  it('o 后直接 Esc / Enter：空任务被撤回，选中回到原任务', () => {
+    for (const key of ['Escape', 'Enter']) {
+      openNew();
+      expect(store.manager.list.items).toHaveLength(2);
+      expect(exitEdit(key)).toBe(true);
+      expect(store.manager.list.items.map((t) => t.id)).toEqual([1]);
+      expect(store.manager.list.selected?.id).toBe(1);
+    }
+  });
+
+  it('撤回后 u 不会再「撤销」一个看不见的空任务（历史一并丢弃）', () => {
+    store.updateTaskProperty(1, 'title', 'Renamed');
+    openNew();
+    exitEdit();
+    store.undo();
+    expect(store.manager.list.items).toHaveLength(1);
+    expect(store.manager.list.items[0].title).toBe('Test'); // u 撤销的是之前的重命名
+  });
+
+  it('输入过又删空：同样撤回且历史干净', () => {
+    openNew();
+    const id = store.manager.list.selected!.id;
+    store.updateTaskProperty(id, 'title', 'abc');
+    store.updateTaskProperty(id, 'title', '');
+    expect(exitEdit()).toBe(true);
+    expect(store.manager.list.items.map((t) => t.id)).toEqual([1]);
+    store.undo();
+    expect(store.manager.list.items.map((t) => t.id)).toEqual([1]);
+  });
+
+  it('写了标题的新任务保留', () => {
+    openNew();
+    store.updateTaskProperty(store.manager.list.selected!.id, 'title', '买牛奶');
+    expect(exitEdit()).toBe(false);
+    expect(store.manager.list.items).toHaveLength(2);
+  });
+
+  it('编辑已有任务把标题清空：不删除（只撤回刚新建的）', () => {
+    store.transition('Enter');
+    store.startTitleEditing();
+    store.updateTaskProperty(1, 'title', '');
+    expect(exitEdit()).toBe(false);
+    expect(store.manager.list.items).toHaveLength(1);
+  });
+
+  it(':new 带标题新建不进入撤回判定', () => {
+    store.createNewTask('写周报', true);
+    expect(store.discardEmptyNewTask()).toBe(false);
+    expect(store.manager.list.items).toHaveLength(2);
+  });
+});

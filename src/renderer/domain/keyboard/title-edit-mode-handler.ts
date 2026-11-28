@@ -17,6 +17,7 @@ export class TitleEditModeHandler implements ModeHandler {
     if (key === 'Escape' || (key === 'Enter' && !isComposing)) {
       event.preventDefault();
       taskDataManager.transition(key);
+      taskDataManager.discardEmptyNewTask();
       taskDataManager.saveTasks();
       this.blurInputFields();
       return true;
