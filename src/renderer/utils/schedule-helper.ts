@@ -255,8 +255,7 @@ export function parseScheduleFromString(timeStr: string): Schedule | null {
   return repeat ? applyRepeat(base, repeat) : base;
 }
 
-export function isScheduleExpired(schedule: Schedule): boolean {
-  const now = new Date();
+export function isScheduleExpired(schedule: Schedule, now: Date = new Date()): boolean {
 
   switch (schedule.type) {
     case ScheduleType.QUICK: {

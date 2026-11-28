@@ -41,10 +41,10 @@
             <span v-if="task.tags && task.tags.length" class="meta-tags">
                 <span v-for="tag in task.tags" :key="tag" class="meta-tag">#{{ tag }}</span>
             </span>
-            <span v-if="task.schedule" class="meta-schedule" :class="'sch-' + getScheduleDisplay(task.schedule).status">
-                {{ getScheduleDisplay(task.schedule).text }}
+            <span v-if="task.schedule" class="meta-schedule" :class="'sch-' + getScheduleDisplay(task.schedule, now).status">
+                {{ getScheduleDisplay(task.schedule, now).text }}
                 <span v-if="task.schedule.repeat" class="meta-repeat">·{{ REPEAT_LABEL[task.schedule.repeat] }}</span>
-                <span v-if="isScheduleExpired(task.schedule)" class="expired-indicator">{{ t('task.expired') }}</span>
+                <span v-if="isScheduleExpired(task.schedule, now)" class="expired-indicator">{{ t('task.expired') }}</span>
             </span>
         </div>
 
@@ -121,6 +121,7 @@ import { getCurrentDate } from '../utils/date-formatter';
 import TaskContent from './TaskContent.vue';
 import { useTaskState } from '../composables/use-task-state';
 import { t } from '../i18n';
+import { useNow } from '../composables/use-now';
 
 interface Props {
     task: Task;
@@ -141,6 +142,8 @@ interface Emits {
 
 const props = defineProps<Props>();
 const emit = defineEmits<Emits>();
+// 分钟时钟：Today/过期标记跨午夜、过点后自动刷新
+const now = useNow();
 
 // 配置面板 nav 高亮序号（0 = 未进入 nav）：j/k/数字导航、Enter 选中、x 删除高亮标签
 const { configNavIndex } = useTaskState();
