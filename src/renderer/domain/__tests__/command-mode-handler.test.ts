@@ -24,6 +24,7 @@ function createMockTDM(taskList: Task[]): any {
     selectNext: () => { list = list.selectNext(); },
     selectPrevious: () => { list = list.selectPrevious(); },
     selectTask: (id: number) => { list = list.selectTask(id); },
+    visibleTasks: () => list.items,
     goToFirst: () => { list = list.goToFirst(); },
     goToLast: () => { list = list.goToLast(); },
     transition: vi.fn(() => ({ success: true })),

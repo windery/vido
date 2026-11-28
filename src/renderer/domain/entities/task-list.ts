@@ -77,6 +77,12 @@ export class TaskList {
       : this;
   }
 
+  /** 取消选中（搜索无匹配时：屏幕上没有任务，就不能有看不见的选中项被 dd/Space 作用到） */
+  deselectAll(): TaskList {
+    if (!this.items.some((t) => t.selected)) return this;
+    return this.withItems(this.items.map((t) => ({ ...t, selected: false, status: TaskState.VIEWING })));
+  }
+
   // ======== 内部工具 ========
 
   withItems(items: Task[]): TaskList {

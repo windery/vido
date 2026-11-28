@@ -91,6 +91,10 @@ export class TaskListManager {
     this.list = deleteSelected(this.list);
   }
 
+  deselectAll(): void {
+    this.list = this.list.deselectAll();
+  }
+
   toggleTaskCompletion(): void {
     this.list = toggleComplete(this.list);
   }

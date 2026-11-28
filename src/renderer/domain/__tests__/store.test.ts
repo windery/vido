@@ -1728,3 +1728,61 @@ describe('Store — 撤销/重做保留日程重复（repeat）', () => {
     expect(store.manager.list.items.find((t) => t.id === 1)!.schedule?.repeat).toBe('daily');
   });
 });
+
+describe('Store — 搜索过滤态：选中项永远是屏幕上看得见的', () => {
+  function searchStore(): Store {
+    const store = new Store();
+    const mk = (id: number, title: string) => { const t = new Task(id); t.title = title; return t; };
+    const tasks = [mk(1, 'alpha-1'), mk(2, 'beta-innocent'), mk(3, 'alpha-2'), mk(4, 'gamma')];
+    tasks[0].selected = true; tasks[0].status = TaskState.SELECTED;
+    store.manager = new TaskListManager(new TaskList(tasks), 5);
+    return store;
+  }
+  const search = (store: Store, term: string) => {
+    store.state.lastlineContent = '/' + term;
+    store.applySearch();
+  };
+  const ids = (store: Store) => store.manager.list.items.map((t) => t.id);
+
+  it('删掉唯一匹配后再 dd：不删屏幕外的隐藏任务（曾连删 alpha-1 和 beta-innocent）', () => {
+    const store = searchStore();
+    search(store, 'alpha-1');
+    store.deleteSelectedTask();
+    expect(store.manager.list.selected).toBeNull();
+    store.deleteSelectedTask();
+    expect(ids(store)).toEqual([2, 3, 4]);
+  });
+
+  it('删除后落到下一个可见匹配，而不是相邻的隐藏任务', () => {
+    const store = searchStore();
+    search(store, 'alpha');
+    store.deleteSelectedTask();
+    expect(store.manager.list.selected?.id).toBe(3);
+  });
+
+  it('gg / G / {n}G 只在匹配集内跳', () => {
+    const store = searchStore();
+    search(store, 'alpha'); // alpha-1, alpha-2
+    store.goToLast();
+    expect(store.manager.list.selected?.id).toBe(3);
+    store.goToFirst();
+    expect(store.manager.list.selected?.id).toBe(1);
+    expect(store.visibleTasks().map((t) => t.id)).toEqual([1, 3]);
+  });
+
+  it('无匹配：取消选中；清除搜索后重新选中第一项', () => {
+    const store = searchStore();
+    search(store, 'zzz');
+    expect(store.manager.list.selected).toBeNull();
+    store.clearSearch();
+    expect(store.manager.list.selected?.id).toBe(1);
+  });
+
+  it('搜索态 o 新建：先退出过滤，新任务看得见', () => {
+    const store = searchStore();
+    search(store, 'alpha');
+    const t = store.createNewTask('', true);
+    expect(store.state.lastlineContent).toBe('');
+    expect(store.visibleTasks().some((x) => x.id === t.id)).toBe(true);
+  });
+});

@@ -368,9 +368,10 @@ export class CommandModeHandler implements ModeHandler {
   }
 
   /** {n}G / {n}gg：跳到第 n 个任务；无 count 时 G→末、gg→首（vim 语义） */
-  private gotoTask(tdm: Store, currentState: any, n: number | undefined, fallback: 'first' | 'last'): void {
-    const items = (currentState as any).tasks as any[] | undefined;
-    if (n !== undefined && items && items.length > 0) {
+  private gotoTask(tdm: Store, _currentState: any, n: number | undefined, fallback: 'first' | 'last'): void {
+    // {n}G 的 n 是屏幕上的行号：搜索态按匹配集编号，不能跳到隐藏任务
+    const items = n !== undefined ? tdm.visibleTasks() : [];
+    if (n !== undefined && items.length > 0) {
       const idx = Math.max(0, Math.min(n - 1, items.length - 1));
       tdm.selectTask(items[idx].id);
       return;

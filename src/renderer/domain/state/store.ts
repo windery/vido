@@ -234,12 +234,33 @@ export class Store {
     return f && f.startsWith('/') && f.length > 1 ? f.slice(1) : '';
   }
 
-  /** 搜索确认：让选中项落在匹配集合内（vido.html 行为：选中第一个匹配） */
+  /** 屏幕上可见的任务：搜索激活时为匹配集，否则全部。所有「按位置」的导航/删除落点都以它为准，
+   *  保证选中项永远是看得见的那一个（搜索态 dd 曾删掉屏幕外的隐藏任务）。 */
+  visibleTasks(): Task[] {
+    const items = this.manager.list.items;
+    if (!this.isSearchActive()) return items;
+    const term = this.getSearchTerm();
+    return items.filter((t) => taskMatchesSearch(t, term));
+  }
+
+  /** 选中项必须在可见集内：不在则落到可见集第 fallbackIdx 个（越界取末项）；可见集为空则取消选中 */
+  private keepSelectionVisible(fallbackIdx = 0): void {
+    const visible = this.visibleTasks();
+    if (visible.some((t) => t.selected)) return;
+    if (visible.length === 0) this.manager.deselectAll();
+    else this.manager.selectTask(visible[Math.min(Math.max(fallbackIdx, 0), visible.length - 1)].id);
+    this.syncSelection();
+  }
+
+  /** 搜索确认：让选中项落在匹配集合内（vido.html 行为：选中第一个匹配；无匹配则不留隐藏的选中项） */
   applySearch(filter?: string): void {
     const term = filter ?? this.getSearchTerm();
     const visible = this.manager.list.items.filter((t) => taskMatchesSearch(t, term));
     if (visible.length > 0 && !visible.some((t) => t.selected)) {
       this.manager.selectTask(visible[0].id);
+      this.syncSelection();
+    } else if (visible.length === 0 && this.isSearchActive()) {
+      this.manager.deselectAll();
       this.syncSelection();
     }
     this.changed();
@@ -281,6 +302,7 @@ export class Store {
     if (this.state.lastlineContent.startsWith('/')) {
       this.state.lastlineContent = '';
     }
+    this.keepSelectionVisible();
     this.changed();
     logger.info('Store', 'clear search');
   }
@@ -364,8 +386,16 @@ export class Store {
     if (this.isSearchActive()) { this.searchNext(-1); return; }
     this.manager.selectPrevious(); this.syncSelection(); this.changed();
   }
-  goToFirst(): void { this.resetConfigNav(); this.resetVisual(); this.manager.goToFirst(); this.syncSelection(); this.changed(); }
-  goToLast(): void { this.resetConfigNav(); this.resetVisual(); this.manager.goToLast(); this.syncSelection(); this.changed(); }
+  goToFirst(): void { this.goToVisible('first'); }
+  goToLast(): void { this.goToVisible('last'); }
+  private goToVisible(which: 'first' | 'last'): void {
+    this.resetConfigNav();
+    this.resetVisual();
+    const visible = this.visibleTasks();
+    if (visible.length > 0) this.manager.selectTask(visible[which === 'first' ? 0 : visible.length - 1].id);
+    this.syncSelection();
+    this.changed();
+  }
 
   /** nav 高亮是面板瞬态 UI：任务移动时清理，防止高亮残留到其他任务 */
   private resetConfigNav(): void {
@@ -385,6 +415,8 @@ export class Store {
     return !!(f && f.startsWith('/') && f.length > 1);
   }
   createNewTask(title?: string, after?: boolean): any {
+    // 搜索过滤下新建：新任务不匹配搜索词，会在看不见的行里编辑——先退出过滤
+    if (this.isSearchActive()) this.clearSearch();
     let result: any;
     this.mutate(() => { result = this.manager.createNewTask(title, after); });
     this.syncSelection();
@@ -423,7 +455,11 @@ export class Store {
     const task = this.manager.list.selected;
     const id = task?.id;
     const title = task?.title;
-    this.mutate(() => this.manager.deleteSelectedTask());
+    const visIdx = this.visibleTasks().findIndex((t) => t.selected);
+    this.mutate(() => {
+      this.manager.deleteSelectedTask();
+      this.keepSelectionVisible(visIdx); // 搜索态：落到下一个可见匹配，没有了就取消选中
+    });
     this.syncSelection();
     logger.info('Store', 'delete task', { id, title });
   }
@@ -962,7 +998,10 @@ export class Store {
     if (trigger === 'Enter' && this.state.lastlineVisible) this.state.lastlineVisible = false;
     if (trigger === 'Escape') {
       if (this.state.lastlineVisible) this.state.lastlineVisible = false;
-      if (this.state.lastlineContent?.startsWith('/')) this.state.lastlineContent = '';
+      if (this.state.lastlineContent?.startsWith('/')) {
+        this.state.lastlineContent = '';
+        this.keepSelectionVisible();
+      }
       // 退出导航/编辑时清理可视选区（changed 由 transition 统一触发）
       if (this.state.visual.active) this.state.visual.active = false;
     }
