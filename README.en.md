@@ -65,12 +65,6 @@ Open the `.dmg` and drag Vido into Applications. On first launch macOS warns abo
 - **macOS 15 and later**: open it once and dismiss the warning, then go to System Settings → Privacy & Security, click **Open Anyway** at the bottom and confirm with your password
 - **macOS 14 and earlier**: in Applications, **right-click → Open**, then click Open
 
-If it says the app is "damaged and can't be opened", run this in Terminal:
-
-```bash
-xattr -cr /Applications/Vido.app
-```
-
 ### Windows
 
 Double-click the `.exe` to install; you can choose the install folder. If SmartScreen appears, click **More info → Run anyway**.
@@ -239,7 +233,7 @@ pnpm dev
 
 Pushing a `v*` tag (e.g. `v0.2.8`) triggers GitHub Actions, which builds every macOS, Windows and Linux architecture and creates a Release using `RELEASE_NOTES.md` from the repo root as the notes. You can also trigger it by hand from the Actions page.
 
-Packages are unsigned by default. macOS builds are ad-hoc signed after packaging so Gatekeeper doesn't flag them as "damaged"; with a real Developer ID certificate configured, the ad-hoc step is skipped.
+Packages carry no official code signature by default. macOS builds are ad-hoc signed after packaging so Gatekeeper doesn't flag them as "damaged"; with a real Developer ID certificate configured, the ad-hoc step is skipped.
 
 ## Contributing
 
@@ -252,9 +246,9 @@ Issues and PRs are welcome. The development conventions (architecture layers, lo
 
 ## FAQ
 
-**macOS says "unidentified developer" or "damaged"?**
+**macOS says "unidentified developer"?**
 
-See [macOS install](#macos): allow it once, or run `xattr -cr /Applications/Vido.app`.
+See [macOS install](#macos): allow it once.
 
 **Can I switch themes?**
 
