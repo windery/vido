@@ -80,20 +80,33 @@ export function startTitleEditing(list: TaskList): TaskList {
   return new TaskList(items);
 }
 
-export function sortTasks(list: TaskList, type: string): TaskList {
-  const items = [...list.items] as Task[];
+/** 优先级排序权重：未设置最低（默认空，手动设置后才有优先级） */
+const PRIORITY_RANK: Record<string, number> = { [TaskPriority.HIGH]: 3, [TaskPriority.MEDIUM]: 2, [TaskPriority.LOW]: 1 };
+
+function sortComparator(type: string): (a: Task, b: Task) => number {
   switch (type) {
-    case 'title': items.sort((a, b) => a.title.localeCompare(b.title)); break;
-    case 'priority': {
-      const order: Record<string, number> = { [TaskPriority.HIGH]: 3, [TaskPriority.MEDIUM]: 2, [TaskPriority.LOW]: 1 };
-      items.sort((a, b) => (order[b.priority || TaskPriority.MEDIUM] || 2) - (order[a.priority || TaskPriority.MEDIUM] || 2));
-      break;
-    }
-    case 'created': items.sort((a, b) => a.id - b.id); break;
-    case 'updated': items.sort((a, b) => (b.updatedAt || b.id) - (a.updatedAt || a.id)); break;
-    case 'completed': items.sort((a, b) => (a.completed === b.completed ? 0 : a.completed ? 1 : -1)); break;
+    case 'title': return (a, b) => a.title.localeCompare(b.title);
+    case 'priority': return (a, b) => (PRIORITY_RANK[b.priority ?? ''] ?? 0) - (PRIORITY_RANK[a.priority ?? ''] ?? 0);
+    case 'created': return (a, b) => a.id - b.id;
+    case 'updated': return (a, b) => (b.updatedAt || b.id) - (a.updatedAt || a.id);
+    case 'completed': return (a, b) => (a.completed === b.completed ? 0 : a.completed ? 1 : -1);
+    default: return () => 0;
   }
-  return new TaskList(items as Task[]);
+}
+
+/** 排序以「父任务 + 紧随其后的子任务」为一组整体移动，组内子任务按同一规则排序，
+ *  保证子任务永远跟在原父任务下面（平铺排序会让子任务脱离父任务或变成列表首行孤儿）。 */
+export function sortTasks(list: TaskList, type: string): TaskList {
+  const cmp = sortComparator(type);
+  const groups: Task[][] = [];
+  for (const t of list.items as Task[]) {
+    if (t.indent > 0 && groups.length > 0) groups[groups.length - 1].push(t);
+    else groups.push([t]);
+  }
+  const sorted = groups
+    .map(([head, ...children]) => [head, ...children.sort(cmp)])
+    .sort((a, b) => cmp(a[0], b[0]));
+  return new TaskList(sorted.flat());
 }
 
 export function copySelected(list: TaskList): { list: TaskList; clipboard: Task | null } {
