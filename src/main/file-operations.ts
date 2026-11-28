@@ -31,6 +31,34 @@ function ensureVidoDataDir(): void {
 }
 
 /**
+ * 渲染进程只能读写数据目录下的扁平 *.json 文件：拒绝路径分隔符、`..`、隐藏文件名，
+ * 防止越界写入/删除数据目录外的文件（path.join 会照单全收 ../）。
+ */
+export function resolveDataFile(filename: unknown): string {
+  if (typeof filename !== 'string' || !/^[\w-][\w.-]*\.json$/.test(filename)) {
+    throw new Error(`Invalid data file name: ${String(filename)}`);
+  }
+  return path.join(getVidoDataDir(), filename);
+}
+
+/** 原子写：先写同目录临时文件再 rename，写到一半崩溃/断电也不会留下半截 JSON 把任务数据弄坏 */
+export function writeFileAtomic(filePath: string, content: string): void {
+  const tmp = `${filePath}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, content, 'utf8');
+  fs.renameSync(tmp, filePath);
+}
+
+/** 主进程建窗前同步读取主题偏好（首帧前套用，避免深浅色闪屏）；读不到一律 dark */
+export function readThemePref(): 'light' | 'dark' {
+  try {
+    const prefs = JSON.parse(fs.readFileSync(resolveDataFile('prefs.json'), 'utf8'));
+    return prefs?.theme === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+/**
  * 初始化文件操作 IPC 处理器
  */
 export function initializeFileOperations(): void {
@@ -41,11 +69,10 @@ export function initializeFileOperations(): void {
       try {
         ensureVidoDataDir();
 
-        const dataDir = getVidoDataDir();
-        const filePath = path.join(dataDir, filename);
+        const filePath = resolveDataFile(filename);
 
         const jsonData = JSON.stringify(data, null, 2);
-        fs.writeFileSync(filePath, jsonData, 'utf8');
+        writeFileAtomic(filePath, jsonData);
 
         logger.info('FileOperations', `Saved JSON file: ${filePath}`);
         return { success: true, filePath };
@@ -59,8 +86,7 @@ export function initializeFileOperations(): void {
   // 加载 JSON 文件
   ipcMain.handle('load-json-file', async (event, filename: string) => {
     try {
-      const dataDir = getVidoDataDir();
-      const filePath = path.join(dataDir, filename);
+      const filePath = resolveDataFile(filename);
 
       if (!fs.existsSync(filePath)) {
         logger.info('FileOperations', `JSON file not found: ${filePath}`);
@@ -81,8 +107,7 @@ export function initializeFileOperations(): void {
   // 检查 JSON 文件是否存在
   ipcMain.handle('json-file-exists', async (event, filename: string) => {
     try {
-      const dataDir = getVidoDataDir();
-      const filePath = path.join(dataDir, filename);
+      const filePath = resolveDataFile(filename);
       const exists = fs.existsSync(filePath);
 
       return { success: true, exists };
@@ -95,8 +120,7 @@ export function initializeFileOperations(): void {
   // 删除 JSON 文件
   ipcMain.handle('delete-json-file', async (event, filename: string) => {
     try {
-      const dataDir = getVidoDataDir();
-      const filePath = path.join(dataDir, filename);
+      const filePath = resolveDataFile(filename);
 
       if (fs.existsSync(filePath)) {
         fs.unlinkSync(filePath);

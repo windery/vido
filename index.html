@@ -9,9 +9,9 @@
   <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline';" />
   <title>Vido</title>
   <script>
-    // 在应用 JS 加载前应用已保存的主题，避免浅色偏好出现深色闪屏
+    // 在应用 JS 加载前套用已保存的主题（主进程读 prefs.json → preload 暴露 vidoBoot），避免浅色偏好出现深色闪屏
     try {
-      var p = JSON.parse(localStorage.getItem('vido.prefs.v1') || '{}');
+      var p = window.vidoBoot || {};
       if (p.theme === 'light') {
         document.documentElement.setAttribute('data-theme', 'light');
       } else {

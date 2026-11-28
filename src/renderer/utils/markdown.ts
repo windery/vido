@@ -6,7 +6,22 @@
  * 预处理：普通文本间的空行替换为等量 <br>（N 个 \n = N 个 <br>）占位，
  * 与编辑态逐行对齐；块级语法（列表/引用/标题）前后的空行保留段落语义。
  */
-import { marked } from 'marked';
+import { Marked } from 'marked';
+
+const escapeHtml = (s: string): string =>
+    s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
+
+/**
+ * 内容里的原始 HTML 一律按文本显示（只放行空行占位用的 <br>）：
+ * 外部复制来的片段若带 <img onerror=…> 之类，原样渲染就会在应用里执行脚本。
+ */
+const marked = new Marked({
+    renderer: {
+        html({ text }) {
+            return /^\s*(<br\s*\/?>\s*)+$/i.test(text) ? text : escapeHtml(text);
+        },
+    },
+});
 
 /** 块级语法行判定（列表/引用/标题/代码块/分割线等） */
 export function isBlockLine(line: string): boolean {
@@ -27,7 +42,7 @@ export function renderMarkdown(content: string): string {
         const nextLine = after.split('\n').find((l) => l.trim() !== '') ?? '';
         return isBlockLine(prevLine) || isBlockLine(nextLine) ? m : '<br>'.repeat(m.length);
     });
-    const result = marked(preserved);
+    const result = marked.parse(preserved);
     const html = typeof result === 'string' ? result : result.toString();
     return html.replace(/>\s+</g, '><').trim();
 }

@@ -2,7 +2,7 @@ import { app, BrowserWindow, shell, ipcMain, Menu, clipboard } from 'electron';
 // import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { initializeFileOperations } from './file-operations';
+import { initializeFileOperations, readThemePref } from './file-operations';
 import { logger, writeLogToFile, getLogFilePath, LogEntry } from './logger';
 import { isDev, getVidoRootDir } from './paths';
 
@@ -117,14 +117,17 @@ async function createWindow() {
   };
 
   trace('win:browserwindow-start');
+  const theme = readThemePref();
   win = new BrowserWindow({
     title: 'Vido',
     icon: path.join(process.env.VITE_PUBLIC, 'favicon.ico'),
     width: 1000,
     height: 700,
     show: false, // 等渲染完成再显示，避免白屏并确保显示时立即获得焦点
+    backgroundColor: theme === 'light' ? '#f6f6f8' : '#121212', // 与主题底色一致，首帧前不闪白/闪黑
     webPreferences: {
       preload,
+      additionalArguments: [`--vido-theme=${theme}`], // preload 读取后暴露 vidoBoot.theme，index.html 首帧前套用
       // Warning: Enable nodeIntegration and disable contextIsolation is not secure in production
       // nodeIntegration: true,
 
@@ -254,23 +257,6 @@ app.on('activate', () => {
     allWindows[0].focus();
   } else {
     createWindow();
-  }
-});
-
-// New window example arg: new windows url
-ipcMain.handle('open-win', (_, arg) => {
-  const childWindow = new BrowserWindow({
-    webPreferences: {
-      preload,
-      nodeIntegration: true,
-      contextIsolation: false,
-    },
-  });
-
-  if (VITE_DEV_SERVER_URL) {
-    childWindow.loadURL(`${VITE_DEV_SERVER_URL}#${arg}`);
-  } else {
-    childWindow.loadFile(indexHtml, { hash: arg });
   }
 });
 

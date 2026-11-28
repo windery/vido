@@ -60,3 +60,20 @@ describe('renderMarkdown — 空行保留（与 textarea 逐行对齐）', () =>
     expect((html.match(/<p>/g) || []).length).toBe(1);
   });
 });
+
+describe('renderMarkdown — 原始 HTML 不执行', () => {
+  it('<img onerror> / <script> / <iframe> 按文本显示，不生成元素', () => {
+    const html = renderMarkdown('hi <img src=x onerror=alert(1)> **b**\n\n<script>alert(1)</script>\n\n<iframe src="https://x"></iframe>');
+    const div = document.createElement('div');
+    div.innerHTML = html;
+    expect(div.querySelector('img, script, iframe')).toBeNull();
+    expect(div.textContent).toContain('<img src=x onerror=alert(1)>');
+    expect(div.querySelector('strong')?.textContent).toBe('b'); // markdown 语法照常
+  });
+
+  it('空行占位 <br> 仍然生效（高度一致性不受影响）', () => {
+    const html = renderMarkdown('a\n\nb');
+    expect(html).toContain('<br>');
+    expect(html).not.toContain('&lt;br');
+  });
+});
