@@ -306,15 +306,13 @@ export class ConfigKeyHandler {
   }
 
   /** schedule-select 的 nav 选项（固定排序：时间序 + 自定义；清除走 x 键，不作为导航项） */
-  private static readonly SCHEDULE_OPTIONS = ['today', 'tomorrow', 'next_week', 'custom'] as const;
+  static readonly SCHEDULE_OPTIONS = ['today', 'tomorrow', 'next_week', 'custom'] as const;
   /** priority-select 的 nav 选项（固定排序：优先级降序；清除走 x 键） */
-  private static readonly PRIORITY_OPTIONS = ['high', 'medium', 'low'] as const;
+  static readonly PRIORITY_OPTIONS = ['high', 'medium', 'low'] as const;
 
   /** nav 选项总数（tags = 标签数 + add + clear） */
   private navTotal(task: any, cs: string): number {
-    if (cs === 'tags-select') return (task.tags?.length || 0) + 1; // 各标签 + Add
-    if (cs === 'schedule-select') return ConfigKeyHandler.SCHEDULE_OPTIONS.length;
-    return ConfigKeyHandler.PRIORITY_OPTIONS.length;
+    return configNavTotal(task, cs);
   }
 
   /** j/0 → 第一项、k/$ → 最后一项（固定起点，与当前值无关）；nav 内 0/$ 直达首/尾 */
@@ -353,4 +351,12 @@ export class ConfigKeyHandler {
     }
     tdm.setConfigNavIndex(0);
   }
+}
+
+/** 配置面板 nav 候选数：j/k 循环与状态栏 [n/total] 共用这一处（曾各写一份，状态栏分母多算 1） */
+export function configNavTotal(task: { tags?: string[] } | null | undefined, cs: string | undefined): number {
+  if (cs === 'tags-select') return (task?.tags?.length || 0) + 1; // 各标签 + Add
+  if (cs === 'schedule-select') return ConfigKeyHandler.SCHEDULE_OPTIONS.length;
+  if (cs === 'priority-select') return ConfigKeyHandler.PRIORITY_OPTIONS.length;
+  return 0;
 }

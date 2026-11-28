@@ -105,7 +105,7 @@ Download the installer for your platform from [GitHub Releases](https://github.c
 
 | Key | Action |
 |---|---|
-| `J` / `K` | Switch sections: schedule ↔ priority ↔ tags |
+| `J` / `K` | Next / previous section: schedule → priority → tags (wraps) |
 | `cs` / `cp` / `ct` | Jump straight to a section |
 | `j` / `k` / `0` / `$` | Highlight candidates (`j/0` first, `k/$` last), `Enter` selects |
 | Schedule `1` / `2` / `3` | Today / tomorrow / next week |

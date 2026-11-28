@@ -30,9 +30,9 @@ export const en = {
     configScheduleEdit: '⏎ save',
     configTagsEdit: '⏎ save',
     help: 'j k move · o new · Space done · cc config · ? help',
-    calendar: 'jkhl move · 1-31 day · [ ] page · ? help',
-    calendarWeek: 'jkhl move · 1-7 col · [ ] page · ? help',
-    calendarDay: 'h l day · j k task · ⏎ open · [ ] page · ? help',
+    calendar: 'jkhl move · 1-31 day · ⏎ open · H L view · [ ] page · ? help',
+    calendarWeek: 'jkhl move · 1-7 col · ⏎ open · H L view · [ ] page · ? help',
+    calendarDay: 'h l day · j k task · ⏎ open · H L view · [ ] page · ? help',
     calendarDetail: 'j k task · ⏎ open · ? help',
     search: '-- SEARCH --',
     // 命令行里 ? 是普通字符，帮助入口是 :help
@@ -108,7 +108,7 @@ export const en = {
         title: 'NORMAL MODE',
         scope: 'normal',
         commands: [
-          { key: 'j / k', desc: 'Move up / down' },
+          { key: 'j / k', desc: 'Move down / up' },
           { key: 'gg / G', desc: 'First / last task' },
           { key: '{n}G / {n}gg', desc: 'Go to nth task' },
           { key: 'zz / zt / zb', desc: 'Scroll selected center / top / bottom' },
@@ -129,7 +129,7 @@ export const en = {
           { key: 'cc', desc: 'Configure task inline' },
           { key: 'cs / cp / ct', desc: 'Jump to schedule / priority / tags' },
           { key: 'T', desc: 'Toggle theme' },
-          { key: '?', desc: 'Close help' },
+          { key: '?', desc: 'Toggle help' },
         ],
       },
       {
@@ -225,7 +225,7 @@ export const en = {
           { key: 'ed / ew / em / ey', desc: 'Repeat daily / weekly / monthly / yearly' },
           { key: 'cd / cw / cm / cy', desc: 'Clear matching repeat' },
         ],
-        notes: ['Common: J/K switch section · cs/cp/ct jump · cc toggle panel'],
+        notes: ['Common: J next / K previous section · cs/cp/ct jump · cc toggle panel'],
       },
       {
         title: 'CONFIG — PRIORITY',
@@ -237,7 +237,7 @@ export const en = {
           { key: '1 / 2 / 3', desc: 'Quick: !!! high / !! medium / ! low' },
           { key: 'x', desc: 'Clear priority' },
         ],
-        notes: ['Common: J/K switch section · cs/cp/ct jump · cc toggle panel'],
+        notes: ['Common: J next / K previous section · cs/cp/ct jump · cc toggle panel'],
       },
       {
         title: 'CONFIG — TAGS',
@@ -250,7 +250,7 @@ export const en = {
           { key: 'X', desc: 'Clear all tags' },
           { key: 'Enter', desc: 'On add: open tag input' },
         ],
-        notes: ['Common: J/K switch section · cs/cp/ct jump · cc toggle panel'],
+        notes: ['Common: J next / K previous section · cs/cp/ct jump · cc toggle panel'],
       },
     ] as HelpSection[],
   },

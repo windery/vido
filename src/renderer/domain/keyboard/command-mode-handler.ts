@@ -117,13 +117,13 @@ export class CommandModeHandler implements ModeHandler {
         this.resetAll();
         return true;
 
-      // 配置展开时：J/K 在同一任务的配置项间切换（j/k 留给任务级上下移动；纵向列表用纵向键切换 section）
+      // 配置展开时：J/K 在同一任务的配置项间切换（vim 方向：J 向下 = 下一段 schedule→priority→tags，K 向上 = 上一段）
       case 'J':
         event.preventDefault();
         if (selectedTaskId) {
           const task = (currentState as any).tasks?.find((t: any) => t.id === selectedTaskId);
           if (task?.configState) {
-            this.navigateConfig(taskDataManager, selectedTaskId, task.configState, 'prev');
+            this.navigateConfig(taskDataManager, selectedTaskId, task.configState, 'next');
             this.resetAll();
             return true;
           }
@@ -136,7 +136,7 @@ export class CommandModeHandler implements ModeHandler {
         if (selectedTaskId) {
           const task = (currentState as any).tasks?.find((t: any) => t.id === selectedTaskId);
           if (task?.configState) {
-            this.navigateConfig(taskDataManager, selectedTaskId, task.configState, 'next');
+            this.navigateConfig(taskDataManager, selectedTaskId, task.configState, 'prev');
             this.resetAll();
             return true;
           }

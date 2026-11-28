@@ -24,7 +24,7 @@ schedule:    schedule-select ──Enter──→ schedule-edit ──Enter/Esc�
 priority:    priority-select  (只有 select，1/2/3 直接选，选后留在 priority-select)
 tags:        tags-select ──Enter──→ tags-edit ──Enter/Esc──→ tags-select
 
-J/K 在 select 状态间切换（同一任务的配置项，纵向列表用纵向键）:  schedule-select ←→ priority-select ←→ tags-select
+J/K 在 select 状态间切换（同一任务的配置项，纵向列表用纵向键；J = 下一段、K = 上一段，循环）:  schedule-select → priority-select → tags-select；面板标题条右侧 ◷ ! # 指示当前段
 j/k/0/$ 进入 nav 态（焦点锁定当前任务，绝不切换任务）：j/0 → 第一项、k/$ → 最后一项（固定起点）；nav 内 j/k 逐项移动、0/$ 直达首/尾、Enter 选中高亮项（唯一生效路径）后退出 nav 回 select；Esc 退出 nav 回 select（再 Esc 关面板）
 Esc 关闭配置（edit 态先取消回 select，再 Esc 关闭）
 ```

@@ -120,21 +120,21 @@ describe('CommandModeHandler integration with TaskList', () => {
     expect(tdm.setConfigState).toHaveBeenCalledWith(1, 'schedule-select');
   });
 
-  it('K cycles config section forward (schedule → priority)', () => {
-    const tasks = makeTasks(2);
-    tasks[0].configState = 'schedule-select';
-    const tdm = createMockTDM(tasks);
-    handler = new CommandModeHandler();
-    handler.handleKey(makeEvent('K'), 'K', tdm, false);
-    expect(tdm.setConfigState).toHaveBeenCalledWith(1, 'priority-select');
-  });
-
-  it('J cycles config section backward (schedule → tags, wraps)', () => {
+  it('J = 下一段（vim 向下：schedule → priority）', () => {
     const tasks = makeTasks(2);
     tasks[0].configState = 'schedule-select';
     const tdm = createMockTDM(tasks);
     handler = new CommandModeHandler();
     handler.handleKey(makeEvent('J'), 'J', tdm, false);
+    expect(tdm.setConfigState).toHaveBeenCalledWith(1, 'priority-select');
+  });
+
+  it('K = 上一段（vim 向上：schedule → tags，循环）', () => {
+    const tasks = makeTasks(2);
+    tasks[0].configState = 'schedule-select';
+    const tdm = createMockTDM(tasks);
+    handler = new CommandModeHandler();
+    handler.handleKey(makeEvent('K'), 'K', tdm, false);
     expect(tdm.setConfigState).toHaveBeenCalledWith(1, 'tags-select');
   });
 

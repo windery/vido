@@ -54,7 +54,13 @@
           <div class="config-header">
             <span class="config-header-icon" :class="configHeaderInfo.cls">{{ configHeaderInfo.icon }}</span>
             <span class="config-header-title">{{ configHeaderInfo.title }}</span>
-            <span class="config-header-phase">{{ configHeaderInfo.phase }}</span>
+            <!-- 三段位置指示：J 下一段 / K 上一段，当前段点亮（面板一次只展开一段，看得出还有另外两段） -->
+            <span class="config-sections">
+              <span class="config-sections-keys">J/K</span>
+              <span v-for="sec in CONFIG_SECTIONS" :key="sec.key" class="config-section"
+                :class="{ on: task.configState?.startsWith(sec.key) }">{{ sec.icon }}</span>
+            </span>
+            <span v-if="configHeaderInfo.phase" class="config-header-phase">{{ configHeaderInfo.phase }}</span>
           </div>
           <!-- Schedule -->
           <template v-if="task.configState === 'schedule-select' || task.configState === 'schedule-edit'">
@@ -374,6 +380,12 @@ const getPriorityMark = (priority?: TaskPriority): string => {
 };
 
 // 配置面板标题：符号即语义，明确当前配置项；phase 区分 select / edit 阶段
+const CONFIG_SECTIONS = [
+    { key: 'schedule', icon: '◷' },
+    { key: 'priority', icon: '!' },
+    { key: 'tags', icon: '#' },
+] as const;
+
 const configHeaderInfo = computed(() => {
     const cs = props.task.configState;
     switch (cs) {
@@ -740,8 +752,25 @@ watchEffect(() => {
   color: var(--text);
 }
 
-.config-header-phase {
+.config-sections {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-faint);
+}
+
+.config-sections-keys {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+
+.config-section.on {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.config-header-phase {
   font-size: 10px;
   font-weight: 400;
   color: var(--mode-lastline);

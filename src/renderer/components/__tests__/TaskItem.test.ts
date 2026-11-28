@@ -97,7 +97,16 @@ describe('TaskItem 配置面板标题条', () => {
     expect(header.find('.config-header-icon').text()).toBe('◷');
     expect(header.find('.config-header-icon').classes()).toContain('cfg-schedule');
     expect(header.text()).toContain('Schedule');
-    expect(header.find('.config-header-phase').text()).toBe('');
+    expect(header.find('.config-header-phase').exists()).toBe(false); // 非编辑态不显示空的阶段框
+  });
+
+  it('三段位置指示：◷ ! # 全部可见，当前段点亮（J/K 切换的去向一眼可见）', () => {
+    for (const [cs, lit] of [['schedule-select', '◷'], ['priority-select', '!'], ['tags-edit', '#']] as const) {
+      const wrapper = mountItem(makeTask({ configState: cs }));
+      const secs = wrapper.findAll('.config-section');
+      expect(secs.map((x) => x.text())).toEqual(['◷', '!', '#']);
+      expect(wrapper.findAll('.config-section.on').map((x) => x.text()), cs).toEqual([lit]);
+    }
   });
 
   it('priority-select：图标 ! + 标题「优先级」', () => {
