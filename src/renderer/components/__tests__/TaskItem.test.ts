@@ -20,6 +20,20 @@ function mountItem(task: Task, extra: Record<string, unknown> = {}) {
   });
 }
 
+describe('TaskItem meta 行日程', () => {
+  it('日程以 ◷ 开头；过期未完成标 expired，已完成的不再标红/挂 expired', () => {
+    const past = createSpecificDateSchedule('2020-01-01');
+    const open = mountItem(makeTask({ schedule: past }));
+    expect(open.find('.meta-schedule').text()).toMatch(/^◷/);
+    expect(open.find('.expired-indicator').exists()).toBe(true);
+    expect(open.find('.meta-schedule').classes()).toContain('sch-overdue');
+
+    const done = mountItem(makeTask({ schedule: past, completed: true }));
+    expect(done.find('.expired-indicator').exists()).toBe(false);
+    expect(done.find('.meta-schedule').classes()).not.toContain('sch-overdue');
+  });
+});
+
 describe('TaskItem 信息符号渲染', () => {
   it('行首渲染完成状态圈：未完成 ○ / 已完成 ✓', () => {
     const undone = mountItem(makeTask({ completed: false }));

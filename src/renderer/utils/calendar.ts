@@ -5,6 +5,7 @@
 import type { Task } from '../domain/task';
 import { ScheduleRepeat, ScheduleType } from '../domain/schedule';
 import { formatDate, parseDate } from './date-formatter';
+import { repeatMatches } from './schedule-helper';
 
 export type CalendarGranularity = 'day' | 'week' | 'month';
 
@@ -61,14 +62,10 @@ export function repeatDates(
   if (base && base >= start && base <= end) out.push(dateStr);
   if (!base || !repeat) return out;
 
-  const cur = new Date(start);
+  // 只从起始日往后展开（曾把今天才开始的每天重复铺满整月乃至历史年份）
+  const cur = new Date(Math.max(start.getTime(), base.getTime()));
   while (cur <= end) {
-    const match =
-      repeat === 'daily' ? true
-      : repeat === 'weekly' ? cur.getDay() === base.getDay()
-      : repeat === 'monthly' ? cur.getDate() === base.getDate()
-      : cur.getMonth() === base.getMonth() && cur.getDate() === base.getDate();
-    if (match) {
+    if (repeatMatches(cur, base, repeat)) {
       const ds = formatDate(cur);
       if (ds !== dateStr && !out.includes(ds)) out.push(ds);
     }

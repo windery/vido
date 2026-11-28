@@ -41,10 +41,10 @@
             <span v-if="task.tags && task.tags.length" class="meta-tags">
                 <span v-for="tag in task.tags" :key="tag" class="meta-tag">#{{ tag }}</span>
             </span>
-            <span v-if="task.schedule" class="meta-schedule" :class="'sch-' + getScheduleDisplay(task.schedule, now).status">
-                {{ getScheduleDisplay(task.schedule, now).text }}
+            <span v-if="task.schedule && scheduleView" class="meta-schedule" :class="'sch-' + scheduleView.status">
+                <span class="meta-sch-icon">◷</span>{{ scheduleView.text }}
                 <span v-if="task.schedule.repeat" class="meta-repeat">·{{ REPEAT_LABEL[task.schedule.repeat] }}</span>
-                <span v-if="isScheduleExpired(task.schedule, now)" class="expired-indicator">{{ t('task.expired') }}</span>
+                <span v-if="scheduleView.expired" class="expired-indicator">{{ t('task.expired') }}</span>
             </span>
         </div>
 
@@ -144,6 +144,19 @@ const props = defineProps<Props>();
 const emit = defineEmits<Emits>();
 // 分钟时钟：Today/过期标记跨午夜、过点后自动刷新
 const now = useNow();
+
+/** meta 行日程：已完成的任务不算过期（不标红、不挂 expired） */
+const scheduleView = computed(() => {
+    const s = props.task.schedule;
+    if (!s) return null;
+    const d = getScheduleDisplay(s, now.value);
+    const done = props.task.completed;
+    return {
+        text: d.text,
+        status: done && d.status === 'overdue' ? 'normal' : d.status,
+        expired: !done && isScheduleExpired(s, now.value),
+    };
+});
 
 // 配置面板 nav 高亮序号（0 = 未进入 nav）：j/k/数字导航、Enter 选中、x 删除高亮标签
 const { configNavIndex } = useTaskState();
@@ -591,6 +604,10 @@ watchEffect(() => {
 .meta-tag {
     color: var(--tag);
     font-size: 11px;
+}
+
+.meta-sch-icon {
+    margin-right: 2px;
 }
 
 .meta-schedule {

@@ -9,6 +9,7 @@ import {
   createSpecificDateTimeSchedule,
   createWeekdaySchedule,
   getScheduleDisplay,
+  nextOccurrence,
 } from '../schedule-helper';
 import { Schedule, ScheduleType, Weekday } from '../../domain/schedule';
 
@@ -36,17 +37,15 @@ describe('parseScheduleFromString', () => {
     expect(s!.type).toBe(ScheduleType.QUICK);
   });
 
-  it('parses "周一" as weekday', () => {
-    const s = parseScheduleFromString('周一');
-    expect(s!.type).toBe(ScheduleType.WEEKLY);
-    expect(s!.weeklyTime?.days).toEqual([Weekday.MONDAY]);
-    expect(s!.weeklyTime?.recurring).toBe(false);
-  });
-
-  it('parses "mon" as weekday', () => {
-    const s = parseScheduleFromString('mon');
-    expect(s!.type).toBe(ScheduleType.WEEKLY);
-    expect(s!.weeklyTime?.days).toEqual([Weekday.MONDAY]);
+  it('单独的周几（周一 / mon）= 即将到来的那一天的具体日期（今天正是则今天），会进日历、会过期', () => {
+    for (const word of ['周一', 'mon', 'monday']) {
+      const s = parseScheduleFromString(word)!;
+      expect(s.type, word).toBe(ScheduleType.QUICK);
+      const d = new Date(s.quickTime!.date + 'T00:00:00');
+      expect(d.getDay(), word).toBe(Weekday.MONDAY);
+      const diffDays = Math.round((d.getTime() - new Date(new Date().toDateString()).getTime()) / 86400000);
+      expect(diffDays >= 0 && diffDays < 7, word).toBe(true);
+    }
   });
 
   it('parses "每周一" as recurring', () => {
@@ -64,14 +63,22 @@ describe('parseScheduleFromString', () => {
 
   it('prefers exact match over substring', () => {
     // 'mon' should match exactly, not 'monday' substring
-    const s = parseScheduleFromString('mon');
+    const s = parseScheduleFromString('every mon');
     expect(s!.weeklyTime?.days).toEqual([Weekday.MONDAY]);
   });
 
-  it('parses date string "2026-05-15" with default 10:00 time', () => {
+  it('纯日期 "2026-05-15" = 全天（不捏造 10:00，否则当天 10 点后刚输完就显示过期）', () => {
     const s = parseScheduleFromString('2026-05-15');
-    expect(s!.type).toBe(ScheduleType.TIME);
-    expect(s!.quickTime?.time).toBe('2026-05-15 10:00:00');
+    expect(s!.type).toBe(ScheduleType.QUICK);
+    expect(s!.quickTime?.date).toBe('2026-05-15');
+  });
+
+  it(':help / Tab 补全里的写法都能解析：next week、every day/week/month/year', () => {
+    expect(parseScheduleFromString('next week')).not.toBeNull();
+    for (const [word, repeat] of [['every day', 'daily'], ['every week', 'weekly'], ['every month', 'monthly'], ['every year', 'yearly']]) {
+      expect(parseScheduleFromString(word)?.repeat, word).toBe(repeat);
+      expect(parseScheduleFromString(`2026-05-15 ${word}`)?.repeat, word).toBe(repeat);
+    }
   });
 
   it('parses compact datetime "202603061513" → YYYY-MM-DD HH:MM:SS', () => {
@@ -80,10 +87,10 @@ describe('parseScheduleFromString', () => {
     expect(s!.quickTime?.time).toBe('2026-03-06 15:13:00');
   });
 
-  it('parses compact date "20260306" → YYYY-MM-DD with default 10:00', () => {
+  it('parses compact date "20260306" → 全天 2026-03-06', () => {
     const s = parseScheduleFromString('20260306');
-    expect(s!.type).toBe(ScheduleType.TIME);
-    expect(s!.quickTime?.time).toBe('2026-03-06 10:00:00');
+    expect(s!.type).toBe(ScheduleType.QUICK);
+    expect(s!.quickTime?.date).toBe('2026-03-06');
   });
 
   it('parses time-only "15:33" as today at that time', () => {
@@ -311,5 +318,25 @@ describe('parseScheduleFromString — repeat 关键词', () => {
 
   it('无 repeat 关键词：repeat 为空', () => {
     expect(parseScheduleFromString('2026-05-08')!.repeat).toBeUndefined();
+  });
+});
+
+describe('重复日程：显示下一次出现，不挂过期', () => {
+  const NOW = new Date(2026, 10, 28, 15, 0); // 2026-11-28 周六 15:00
+  const withRepeat = (date: string, repeat: any) => new Schedule(ScheduleType.QUICK, { quickTime: { date }, repeat });
+
+  it('上周开始的每天重复：今天显示 Today、状态 today、不算过期', () => {
+    const s = withRepeat('2026-11-20', 'daily');
+    expect(getScheduleDisplay(s, NOW)).toEqual({ text: 'Today', status: 'today' });
+    expect(isScheduleExpired(s, NOW)).toBe(false);
+  });
+
+  it('每周重复：滚到下一个同星期（起始 11-23 周一 → 11-30）', () => {
+    expect(nextOccurrence('2026-11-23', 'weekly', NOW)).toBe('2026-11-30');
+    expect(getScheduleDisplay(withRepeat('2026-11-23', 'weekly'), NOW).status).toBe('upcoming');
+  });
+
+  it('起始日在未来：就是起始日', () => {
+    expect(nextOccurrence('2026-12-05', 'daily', NOW)).toBe('2026-12-05');
   });
 });

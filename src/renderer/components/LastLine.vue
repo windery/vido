@@ -221,7 +221,7 @@ function getScheduleArgCandidates(arg: string): string[] {
     return DEFAULT_TIME.startsWith(time) ? [DEFAULT_TIME] : [];
   }
   const trimmed = a.trim();
-  // 日期完整（无尾随空格）：无候选，Enter 即默认 10:00
+  // 日期完整（无尾随空格）：无候选，Enter 即全天日程
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return [];
   // every 后 → 星期候选
   if (/^every $/.test(a)) return WEEKDAY_WORDS.map((w) => `every ${w}`);

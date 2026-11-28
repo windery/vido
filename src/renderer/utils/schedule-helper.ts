@@ -103,6 +103,11 @@ const WEEKDAY_KEYWORDS: Record<string, Weekday> = {
 };
 
 const REPEAT_KEYWORDS: Array<{ word: string; repeat: ScheduleRepeat }> = [
+  // :help 与 Tab 补全写的是 every day/week/month/year，必须能解析
+  { word: 'every day', repeat: 'daily' },
+  { word: 'every week', repeat: 'weekly' },
+  { word: 'every month', repeat: 'monthly' },
+  { word: 'every year', repeat: 'yearly' },
   { word: 'daily', repeat: 'daily' },
   { word: 'weekly', repeat: 'weekly' },
   { word: 'monthly', repeat: 'monthly' },
@@ -151,7 +156,7 @@ function parseScheduleBody(timeStr: string): Schedule | null {
   if (trimmed === '明天' || trimmed === 'tomorrow') {
     return createTomorrowSchedule();
   }
-  if (trimmed === '下周' || trimmed === 'next_week') {
+  if (trimmed === '下周' || trimmed === 'next week' || trimmed === 'next_week') {
     const now = new Date();
     const day = now.getDay();
     const daysUntilNextMonday = (8 - (day === 0 ? 7 : day)) % 7 || 7;
@@ -165,21 +170,23 @@ function parseScheduleBody(timeStr: string): Schedule | null {
     ? trimmed.replace(/^每|^every\s*/, '').trim()
     : trimmed;
 
+  // 周几：every/每 → 每周重复；单独的周几 = 即将到来的那一天（今天正是则今天），落成具体日期，
+  // 这样会进日历、会过期（无锚点的「周一」既不知道是哪周，也永远不会过期）
+  const weekdaySchedule = (weekday: Weekday): Schedule => {
+    if (isRecurring) {
+      return new Schedule(ScheduleType.WEEKLY, { weeklyTime: { days: [weekday], recurring: true } });
+    }
+    const d = new Date();
+    d.setDate(d.getDate() + ((weekday - d.getDay() + 7) % 7));
+    return createSpecificDateSchedule(formatDate(d));
+  };
   // 优先全词匹配
   for (const [key, weekday] of Object.entries(WEEKDAY_KEYWORDS)) {
-    if (cleanTrimmed === key) {
-      return new Schedule(ScheduleType.WEEKLY, {
-        weeklyTime: { days: [weekday], recurring: isRecurring },
-      });
-    }
+    if (cleanTrimmed === key) return weekdaySchedule(weekday);
   }
   // 回退到子串匹配
   for (const [key, weekday] of Object.entries(WEEKDAY_KEYWORDS)) {
-    if (cleanTrimmed.includes(key)) {
-      return new Schedule(ScheduleType.WEEKLY, {
-        weeklyTime: { days: [weekday], recurring: isRecurring },
-      });
-    }
+    if (cleanTrimmed.includes(key)) return weekdaySchedule(weekday);
   }
 
   // 202603061513 → 2026-03-06 15:13:00
@@ -191,12 +198,9 @@ function parseScheduleBody(timeStr: string): Schedule | null {
     const mm = trimmed.slice(10, 12);
     return createSpecificDateTimeSchedule(`${y}-${m}-${d} ${hh}:${mm}:00`);
   }
-  // 20260306 → 2026-03-06（无时间 → 默认上午 10:00）
+  // 20260306 → 2026-03-06（无时间 = 全天，与快捷「Today/Tomorrow」一致）
   if (/^\d{8}$/.test(trimmed)) {
-    const y = trimmed.slice(0, 4);
-    const m = trimmed.slice(4, 6);
-    const d = trimmed.slice(6, 8);
-    return createSpecificDateTimeSchedule(`${y}-${m}-${d} 10:00:00`);
+    return createSpecificDateSchedule(`${trimmed.slice(0, 4)}-${trimmed.slice(4, 6)}-${trimmed.slice(6, 8)}`);
   }
   // 15:33 或 15:33:00 → 今天的时间
   if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(trimmed)) {
@@ -213,8 +217,8 @@ function parseScheduleBody(timeStr: string): Schedule | null {
     return createSpecificDateTimeSchedule(dt);
   }
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-    // 纯日期无时间 → 默认上午 10:00
-    return createSpecificDateTimeSchedule(`${trimmed} 10:00:00`);
+    // 纯日期无时间 = 全天（曾默认 10:00，当天 10 点后刚输完就显示 10:00 (expired)）
+    return createSpecificDateSchedule(trimmed);
   }
 
   if (trimmed.includes('-') || trimmed.includes('到')) {
@@ -255,7 +259,33 @@ export function parseScheduleFromString(timeStr: string): Schedule | null {
   return repeat ? applyRepeat(base, repeat) : base;
 }
 
+/** 重复规则是否在 cur 这天出现（base 为起始日；与日历展开同一判定） */
+export function repeatMatches(cur: Date, base: Date, repeat: ScheduleRepeat): boolean {
+  if (cur < base) return false; // 重复只从起始日往后展开
+  switch (repeat) {
+    case 'daily': return true;
+    case 'weekly': return cur.getDay() === base.getDay();
+    case 'monthly': return cur.getDate() === base.getDate();
+    default: return cur.getMonth() === base.getMonth() && cur.getDate() === base.getDate();
+  }
+}
+
+/** 重复日程在 today 当天或之后的下一次出现日期（YYYY-MM-DD）；起始日在今天及以后则就是起始日 */
+export function nextOccurrence(dateStr: string, repeat: ScheduleRepeat, today: Date): string {
+  const base = parseDate(dateStr);
+  if (!base) return dateStr;
+  const cur = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  if (cur <= base) return dateStr;
+  for (let i = 0; i < 366 * 4; i++) {
+    if (repeatMatches(cur, base, repeat)) return formatDate(cur);
+    cur.setDate(cur.getDate() + 1);
+  }
+  return dateStr;
+}
+
 export function isScheduleExpired(schedule: Schedule, now: Date = new Date()): boolean {
+  // 重复日程永远有下一次，不算过期（曾让每天重复的任务第二天起一直挂着 (expired)）
+  if (schedule.repeat) return false;
 
   switch (schedule.type) {
     case ScheduleType.QUICK: {
@@ -431,6 +461,8 @@ export function getScheduleDisplay(
   }
 
   if (!dateStr) return { text: fallback || schedule.getDisplayText(), status: 'normal' };
+  // 重复日程：起始日已过则显示下一次出现（每天重复 → 每天都是 Today）
+  if (schedule.repeat) dateStr = nextOccurrence(dateStr, schedule.repeat, today);
 
   const diff = dayDiff(dateStr, today);
   let status: ScheduleStatus = 'normal';
