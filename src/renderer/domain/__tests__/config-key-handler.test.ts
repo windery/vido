@@ -19,6 +19,7 @@ function createTDM(task: Task): any {
   let navIndex = 0;
   return {
     getTaskDataState: () => ({ tasks: [current], configNavIndex: navIndex }),
+    setFlashMessage: vi.fn(),
     updateTaskProperty: vi.fn((_id: number, key: string, val: any) => {
       current = { ...current, [key]: val };
     }),
@@ -133,10 +134,13 @@ describe('ConfigKeyHandler state machine', () => {
     expect(tdm.updateTaskProperty).not.toHaveBeenCalled();
   });
 
-  it('x in tags-select clears all tags', () => {
+  it('tags-select 无高亮时 x 只提示不动数据；X 清空全部', () => {
     const tdm = createTDM(makeTagTask(['work', 'home']));
     const ok = handler.handleKey(makeEvent('x'), 'x', tdm);
     expect(ok).toBe(true);
+    expect(tdm.updateTaskProperty).not.toHaveBeenCalled();
+    expect(tdm.setFlashMessage).toHaveBeenCalled();
+    handler.handleKey(makeEvent('X'), 'X', tdm);
     expect(tdm.updateTaskProperty).toHaveBeenCalledWith(1, 'tags', []);
   });
 
@@ -178,7 +182,27 @@ describe('ConfigKeyHandler state machine', () => {
     handler.handleKey(makeEvent('3'), '3', tdm);
     expect(tdm._nav()).toBe(0); // 33 不存在 → 取消高亮
     handler.handleKey(makeEvent('x'), 'x', tdm);
-    expect(tdm.updateTaskProperty).not.toHaveBeenCalledWith(1, 'tags', ['a', 'b']); // 不会误删 3
+    // 回归：曾命中「无高亮 → 清空全部」把 a b c 全删了；现在不动任何数据
+    expect(tdm.updateTaskProperty).not.toHaveBeenCalled();
+  });
+
+  it('越界序号（4x）不会清空标签；X 才清空全部', () => {
+    const tdm = createTDM(makeTagTask(['a', 'b', 'c']));
+    handler.handleKey(makeEvent('4'), '4', tdm);
+    handler.handleKey(makeEvent('x'), 'x', tdm);
+    expect(tdm.updateTaskProperty).not.toHaveBeenCalled();
+    handler.handleKey(makeEvent('X'), 'X', tdm);
+    expect(tdm.updateTaskProperty).toHaveBeenCalledWith(1, 'tags', []);
+  });
+
+  it('窗口内的 0 是序号的一位：10 个标签时 1→0 高亮第 10 个（不是跳回首项）', () => {
+    const tags = Array.from({ length: 10 }, (_, i) => `t${i + 1}`);
+    const tdm = createTDM(makeTagTask(tags));
+    handler.handleKey(makeEvent('1'), '1', tdm);
+    handler.handleKey(makeEvent('0'), '0', tdm);
+    expect(tdm._nav()).toBe(10);
+    handler.handleKey(makeEvent('x'), 'x', tdm);
+    expect(tdm.updateTaskProperty).toHaveBeenCalledWith(1, 'tags', tags.slice(0, 9));
   });
 
   it('多位序号命中：12 个标签时 1→2 高亮第 12 个', () => {
@@ -433,7 +457,7 @@ describe('ConfigKeyHandler j/k nav 导航（Enter 才选中生效，绝不切任
     expect(tdm.updateTaskProperty).not.toHaveBeenCalled();
   });
 
-  it('tags：j 逐项到 Add 后 Enter 打开 tags-edit；清空走 x', () => {
+  it('tags：j 逐项到 Add 后 Enter 打开 tags-edit；高亮在 Add 上 x 不清空，全清走 X', () => {
     const tdm = createTDM(makeTagTask(['a']));
     handler.handleKey(makeEvent('j'), 'j', tdm); // → tag1(1)
     handler.handleKey(makeEvent('j'), 'j', tdm); // → Add(2)
@@ -445,6 +469,8 @@ describe('ConfigKeyHandler j/k nav 导航（Enter 才选中生效，绝不切任
     handler.handleKey(makeEvent('$'), '$', tdm2); // $ → 最后一项 = Add(2)
     expect(tdm2._nav()).toBe(2);
     handler.handleKey(makeEvent('x'), 'x', tdm2);
+    expect(cur(tdm2).tags).toEqual(['a']);
+    handler.handleKey(makeEvent('X'), 'X', tdm2);
     expect(cur(tdm2).tags).toEqual([]);
   });
 

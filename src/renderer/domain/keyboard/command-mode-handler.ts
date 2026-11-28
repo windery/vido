@@ -117,13 +117,13 @@ export class CommandModeHandler implements ModeHandler {
         this.resetAll();
         return true;
 
-      // 配置展开时：J/K 在同一任务的配置项间切换（j/k 留给任务级上下移动；纵向列表用纵向键切换 section）
+      // 配置展开时：J/K 在同一任务的配置项间切换（vim 方向：J 向下 = 下一段 schedule→priority→tags，K 向上 = 上一段）
       case 'J':
         event.preventDefault();
         if (selectedTaskId) {
           const task = (currentState as any).tasks?.find((t: any) => t.id === selectedTaskId);
           if (task?.configState) {
-            this.navigateConfig(taskDataManager, selectedTaskId, task.configState, 'prev');
+            this.navigateConfig(taskDataManager, selectedTaskId, task.configState, 'next');
             this.resetAll();
             return true;
           }
@@ -136,7 +136,7 @@ export class CommandModeHandler implements ModeHandler {
         if (selectedTaskId) {
           const task = (currentState as any).tasks?.find((t: any) => t.id === selectedTaskId);
           if (task?.configState) {
-            this.navigateConfig(taskDataManager, selectedTaskId, task.configState, 'next');
+            this.navigateConfig(taskDataManager, selectedTaskId, task.configState, 'prev');
             this.resetAll();
             return true;
           }
@@ -214,25 +214,13 @@ export class CommandModeHandler implements ModeHandler {
         this.resetAll();
         return true;
 
+      // o/O 不吃计数：只能同时编辑一个标题（2o 曾连建两条空任务，且第二次 Enter 把模式翻回 NORMAL，状态机分裂）
       case 'o':
-        event.preventDefault();
-        this.repeatAction(() => {
-          const task = taskDataManager.createNewTask('', true);
-          taskDataManager.transition('Enter');
-          taskDataManager.startTitleEditing();
-          return task;
-        }, count);
-        this.resetAll();
-        return true;
-
       case 'O':
         event.preventDefault();
-        this.repeatAction(() => {
-          const task = taskDataManager.createNewTask('', false);
-          taskDataManager.transition('Enter');
-          taskDataManager.startTitleEditing();
-          return task;
-        }, count);
+        taskDataManager.createNewTask('', key === 'o');
+        taskDataManager.transition('Enter');
+        taskDataManager.startTitleEditing();
         this.resetAll();
         return true;
 
@@ -319,11 +307,14 @@ export class CommandModeHandler implements ModeHandler {
         return true;
 
       case 'p':
+      case 'P': {
         event.preventDefault();
-        this.repeatAction(() => taskDataManager.pasteTask(), count);
-        taskDataManager.setFlashMessage(t('flash.pasted', { title: taskDataManager.selectedTask?.title || '' }));
+        let pasted = false;
+        this.repeatAction(() => { pasted = taskDataManager.pasteTask(key === 'P') || pasted; }, count);
+        if (pasted) taskDataManager.setFlashMessage(t('flash.pasted', { title: taskDataManager.selectedTask?.title || '' }));
         this.resetAll();
         return true;
+      }
 
       case 'u':
         event.preventDefault();
@@ -368,9 +359,10 @@ export class CommandModeHandler implements ModeHandler {
   }
 
   /** {n}G / {n}gg：跳到第 n 个任务；无 count 时 G→末、gg→首（vim 语义） */
-  private gotoTask(tdm: Store, currentState: any, n: number | undefined, fallback: 'first' | 'last'): void {
-    const items = (currentState as any).tasks as any[] | undefined;
-    if (n !== undefined && items && items.length > 0) {
+  private gotoTask(tdm: Store, _currentState: any, n: number | undefined, fallback: 'first' | 'last'): void {
+    // {n}G 的 n 是屏幕上的行号：搜索态按匹配集编号，不能跳到隐藏任务
+    const items = n !== undefined ? tdm.visibleTasks() : [];
+    if (n !== undefined && items.length > 0) {
       const idx = Math.max(0, Math.min(n - 1, items.length - 1));
       tdm.selectTask(items[idx].id);
       return;
@@ -465,13 +457,14 @@ export class CommandModeHandler implements ModeHandler {
         if (inDetail) taskDataManager.moveCalendarDaySelection(-1);
         else taskDataManager.moveCalendarDirection('up');
         return true;
+      // h/l：网格内左右移动；day 粒度 ±1 天；网格内 Enter 打开的当日详情子视图中不动（j/k 选任务）
       case 'h':
         event.preventDefault();
-        if (!inDetail) taskDataManager.moveCalendarDirection('left');
+        if (!cv?.dayDetail) taskDataManager.moveCalendarDirection('left');
         return true;
       case 'l':
         event.preventDefault();
-        if (!inDetail) taskDataManager.moveCalendarDirection('right');
+        if (!cv?.dayDetail) taskDataManager.moveCalendarDirection('right');
         return true;
       case 'Escape':
         event.preventDefault();

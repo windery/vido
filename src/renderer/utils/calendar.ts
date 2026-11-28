@@ -5,6 +5,7 @@
 import type { Task } from '../domain/task';
 import { ScheduleRepeat, ScheduleType } from '../domain/schedule';
 import { formatDate, parseDate } from './date-formatter';
+import { repeatMatches, normalizeLegacyWeekly } from './schedule-helper';
 
 export type CalendarGranularity = 'day' | 'week' | 'month';
 
@@ -29,8 +30,22 @@ export function scheduleDate(task: Task): string | null {
     case ScheduleType.RANGE:
       return pick(s.rangeTime?.startDateTime);
     default:
-      return null; // WEEKLY：每周重复，不入日历
+      return null; // WEEKLY：无主日期，重复日期由 weeklyDates 展开
   }
+}
+
+/** 每周重复（`:schedule every monday`）在 [start, end] 内的出现日期；非重复的周几日程无锚定日期，不入日历 */
+export function weeklyDates(task: Task, startStr: string, endStr: string): string[] {
+  const wt = task.schedule?.type === ScheduleType.WEEKLY ? task.schedule.weeklyTime : undefined;
+  if (!wt?.recurring || !wt.days?.length) return [];
+  const out: string[] = [];
+  const cur = parseDate(startStr)!;
+  const end = parseDate(endStr)!;
+  while (cur <= end) {
+    if (wt.days.includes(cur.getDay())) out.push(formatDate(cur));
+    cur.setDate(cur.getDate() + 1);
+  }
+  return out;
 }
 
 /** repeat 展开：任务主日期在 [start, end] 内的所有出现日期（含 repeat 扩展） */
@@ -47,14 +62,10 @@ export function repeatDates(
   if (base && base >= start && base <= end) out.push(dateStr);
   if (!base || !repeat) return out;
 
-  const cur = new Date(start);
+  // 只从起始日往后展开（曾把今天才开始的每天重复铺满整月乃至历史年份）
+  const cur = new Date(Math.max(start.getTime(), base.getTime()));
   while (cur <= end) {
-    const match =
-      repeat === 'daily' ? true
-      : repeat === 'weekly' ? cur.getDay() === base.getDay()
-      : repeat === 'monthly' ? cur.getDate() === base.getDate()
-      : cur.getMonth() === base.getMonth() && cur.getDate() === base.getDate();
-    if (match) {
+    if (repeatMatches(cur, base, repeat)) {
       const ds = formatDate(cur);
       if (ds !== dateStr && !out.includes(ds)) out.push(ds);
     }
@@ -95,9 +106,11 @@ export function collectTasksInRange(
   const e = formatDate(end);
   const map = new Map<string, Task[]>();
   for (const t of tasks) {
-    const dateStr = scheduleDate(t);
-    if (!dateStr) continue;
-    for (const ds of repeatDates(dateStr, t.schedule?.repeat, s, e)) {
+    // 旧存档里「周几 + repeat」叠在一起的日程：与列表、Space 共用同一换算（即将到来的那天 + repeat）
+    const task = t.schedule ? ({ ...t, schedule: normalizeLegacyWeekly(t.schedule) } as Task) : t;
+    const dateStr = scheduleDate(task);
+    const dates = dateStr ? repeatDates(dateStr, task.schedule?.repeat, s, e) : weeklyDates(task, s, e);
+    for (const ds of dates) {
       if (!map.has(ds)) map.set(ds, []);
       map.get(ds)!.push(t);
     }

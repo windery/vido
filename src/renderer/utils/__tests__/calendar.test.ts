@@ -7,6 +7,7 @@ import {
   getCalendarRange,
   collectTasksInRange,
   weekdayName,
+  weeklyDates,
 } from '../calendar';
 
 function mk(id: number, date: string, repeat?: ScheduleRepeat): Task {
@@ -32,24 +33,22 @@ describe('calendar 分组纯函数', () => {
     expect(scheduleDate(t)).toBeNull();
   });
 
-  it('repeatDates：daily 范围内每天出现', () => {
+  it('repeatDates：daily 从起始日起每天出现，起始日之前不出现', () => {
     const ds = repeatDates('2026-05-08', 'daily', '2026-05-04', '2026-05-10');
-    expect(ds.length).toBe(7); // 5-04..5-10 除 5-08 外 6 个 + 主日期
-    expect(ds).toContain('2026-05-04');
-    expect(ds).toContain('2026-05-10');
+    expect(ds).toEqual(['2026-05-08', '2026-05-09', '2026-05-10']);
   });
 
   it('repeatDates：weekly 同周几出现', () => {
     const ds = repeatDates('2026-05-08', 'weekly', '2026-05-01', '2026-05-31');
     expect(ds).toContain('2026-05-08'); // 主日期
     expect(ds).toContain('2026-05-15');
-    expect(ds).toContain('2026-05-01'); // 同周五
+    expect(ds).not.toContain('2026-05-01'); // 同周五但在起始日之前
     expect(ds).not.toContain('2026-05-09'); // 周六
   });
 
   it('repeatDates：monthly 每月同日出现', () => {
     const ds = repeatDates('2026-05-08', 'monthly', '2026-04-01', '2026-06-30');
-    expect(ds).toContain('2026-04-08');
+    expect(ds).not.toContain('2026-04-08'); // 起始日之前
     expect(ds).toContain('2026-05-08');
     expect(ds).toContain('2026-06-08');
     expect(ds).not.toContain('2026-06-09');
@@ -57,7 +56,7 @@ describe('calendar 分组纯函数', () => {
 
   it('repeatDates：yearly 每年同日出现', () => {
     const ds = repeatDates('2026-05-08', 'yearly', '2025-01-01', '2027-12-31');
-    expect(ds).toContain('2025-05-08');
+    expect(ds).not.toContain('2025-05-08'); // 起始日之前
     expect(ds).toContain('2026-05-08');
     expect(ds).toContain('2027-05-08');
     expect(ds).not.toContain('2026-05-09');
@@ -75,11 +74,11 @@ describe('calendar 分组纯函数', () => {
     const tasks = [
       mk(1, '2026-05-06'),           // 周三
       mk(2, '2026-05-08'),           // 周五
-      mk(3, '2026-05-08', 'daily'),  // 每天 → 整周出现
+      mk(3, '2026-05-04', 'daily'),  // 周一起每天 → 周一到周六都在，周日 5-03 不在
       mk(4, '2026-06-01'),           // 范围外
     ];
     const days = collectTasksInRange(tasks, 'week', '2026-05-08');
-    expect(days.length).toBe(7); // 5-03..5-09，daily 任务每天在
+    expect(days.map((d) => d.date)).toEqual(['2026-05-04', '2026-05-05', '2026-05-06', '2026-05-07', '2026-05-08', '2026-05-09']);
     const wed = days.find((d) => d.date === '2026-05-06')!;
     expect(wed.tasks.map((t) => t.id)).toContain(1);
     expect(wed.tasks.map((t) => t.id)).toContain(3); // daily 展开
@@ -90,5 +89,21 @@ describe('calendar 分组纯函数', () => {
   it('weekdayName', () => {
     expect(weekdayName(MON)).toBe('Mon');
     expect(weekdayName(SUN)).toBe('Sun');
+  });
+
+  it('每周重复（:schedule every monday）在日历每个周一出现；非重复周几日程不入日历', () => {
+    const every = new Task(10);
+    every.title = 'standup';
+    every.schedule = { type: 'weekly', weeklyTime: { days: [1], recurring: true } } as any;
+    const once = new Task(11);
+    once.title = 'once';
+    once.schedule = { type: 'weekly', weeklyTime: { days: [1], recurring: false } } as any;
+
+    expect(weeklyDates(every, '2026-05-01', '2026-05-31')).toEqual(['2026-05-04', '2026-05-11', '2026-05-18', '2026-05-25']);
+    expect(weeklyDates(once, '2026-05-01', '2026-05-31')).toEqual([]);
+
+    const days = collectTasksInRange([every, once], 'month', '2026-05-08');
+    expect(days.map((d) => d.date)).toEqual(['2026-05-04', '2026-05-11', '2026-05-18', '2026-05-25']);
+    expect(days.every((d) => d.tasks.map((t) => t.id).join() === '10')).toBe(true);
   });
 });

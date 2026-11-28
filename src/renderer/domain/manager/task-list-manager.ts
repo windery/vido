@@ -2,13 +2,14 @@
  * TaskListManager —— 组合 operations，提供统一的任务管理入口
  */
 
+import type { CopyKind } from '../operations/task-crud';
 import { Task, TaskState } from '../task';
 import { TaskList } from '../entities/task-list';
 import {
   createTask, deleteSelected, toggleComplete, toggleFlag, updateProperty, updateCursor,
   startTitleEditing, sortTasks, copySelected, pasteTask,
   insertNewLineBelow, insertLineAbove, deleteLineAtCursor, moveCursorUp, moveCursorDown, moveCursorLeft, moveCursorRight,
-  deleteCharAtCursor, deleteCharBeforeCursor, deleteWordForward, deleteWordBackward, deleteWordEnd,
+  deleteCharAtCursor, deleteCharBeforeCursor, deleteWordForward, deleteWordBackward, deleteWordEnd, deleteChangeWord,
   deleteToLineEnd, deleteToLineStart, deleteToFirstLine, deleteToLastLine, mergeLineBelow,
   replaceCharAtCursor, swapCaseAtCursor, copyTextAtCursor, pasteTextAtCursor, pasteExternalText,
   getBlockSelection, deleteBlock, getLineSelection, deleteLineSelection, getCharSelection, deleteCharSelection,
@@ -91,6 +92,10 @@ export class TaskListManager {
     this.list = deleteSelected(this.list);
   }
 
+  deselectAll(): void {
+    this.list = this.list.deselectAll();
+  }
+
   toggleTaskCompletion(): void {
     this.list = toggleComplete(this.list);
   }
@@ -120,8 +125,8 @@ export class TaskListManager {
     this.clipboard = result.clipboard;
   }
 
-  pasteTask(): void {
-    const result = pasteTask(this.list, this.clipboard);
+  pasteTask(before = false): void {
+    const result = pasteTask(this.list, this.clipboard, before);
     this.list = result.list;
   }
 
@@ -135,6 +140,7 @@ export class TaskListManager {
   deleteWordForward(): void { this.list = deleteWordForward(this.list); }
   deleteWordBackward(): void { this.list = deleteWordBackward(this.list); }
   deleteWordEnd(): void { this.list = deleteWordEnd(this.list); }
+  deleteChangeWord(): void { this.list = deleteChangeWord(this.list); }
   deleteToLineEnd(): void { this.list = deleteToLineEnd(this.list); }
   deleteToLineStart(): void { this.list = deleteToLineStart(this.list); }
   deleteToFirstLine(): void { this.list = deleteToFirstLine(this.list); }
@@ -142,7 +148,7 @@ export class TaskListManager {
   mergeLineBelow(): void { this.list = mergeLineBelow(this.list); }
   replaceCharAtCursor(char: string): void { this.list = replaceCharAtCursor(this.list, char); }
   swapCaseAtCursor(): void { this.list = swapCaseAtCursor(this.list); }
-  copyText(kind: 'line' | 'word' | 'toEnd'): string { return copyTextAtCursor(this.list, kind); }
+  copyText(kind: CopyKind): string { return copyTextAtCursor(this.list, kind); }
   pasteText(text: string, isLine: boolean, before: boolean): void { this.list = pasteTextAtCursor(this.list, text, isLine, before); }
   /** p/P 粘贴外部文本（系统剪贴板）：字符式多行切行插入 */
   pasteExternal(text: string, before: boolean): void { this.list = pasteExternalText(this.list, text, before); }

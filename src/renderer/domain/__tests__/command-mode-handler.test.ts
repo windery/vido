@@ -24,6 +24,7 @@ function createMockTDM(taskList: Task[]): any {
     selectNext: () => { list = list.selectNext(); },
     selectPrevious: () => { list = list.selectPrevious(); },
     selectTask: (id: number) => { list = list.selectTask(id); },
+    visibleTasks: () => list.items,
     goToFirst: () => { list = list.goToFirst(); },
     goToLast: () => { list = list.goToLast(); },
     transition: vi.fn(() => ({ success: true })),
@@ -119,21 +120,21 @@ describe('CommandModeHandler integration with TaskList', () => {
     expect(tdm.setConfigState).toHaveBeenCalledWith(1, 'schedule-select');
   });
 
-  it('K cycles config section forward (schedule → priority)', () => {
-    const tasks = makeTasks(2);
-    tasks[0].configState = 'schedule-select';
-    const tdm = createMockTDM(tasks);
-    handler = new CommandModeHandler();
-    handler.handleKey(makeEvent('K'), 'K', tdm, false);
-    expect(tdm.setConfigState).toHaveBeenCalledWith(1, 'priority-select');
-  });
-
-  it('J cycles config section backward (schedule → tags, wraps)', () => {
+  it('J = 下一段（vim 向下：schedule → priority）', () => {
     const tasks = makeTasks(2);
     tasks[0].configState = 'schedule-select';
     const tdm = createMockTDM(tasks);
     handler = new CommandModeHandler();
     handler.handleKey(makeEvent('J'), 'J', tdm, false);
+    expect(tdm.setConfigState).toHaveBeenCalledWith(1, 'priority-select');
+  });
+
+  it('K = 上一段（vim 向上：schedule → tags，循环）', () => {
+    const tasks = makeTasks(2);
+    tasks[0].configState = 'schedule-select';
+    const tdm = createMockTDM(tasks);
+    handler = new CommandModeHandler();
+    handler.handleKey(makeEvent('K'), 'K', tdm, false);
     expect(tdm.setConfigState).toHaveBeenCalledWith(1, 'tags-select');
   });
 
@@ -308,5 +309,40 @@ describe('CommandModeHandler — 日历视图按键', () => {
     h.handleKey(makeEvent('Escape'), 'Escape', tdm, false);
     expect(tdm.closeCalendarDayDetail).toHaveBeenCalled();
     expect(tdm.closeCalendarView).not.toHaveBeenCalled();
+    h.handleKey(makeEvent('h'), 'h', tdm, false); // 详情子视图里 h/l 不移动日期
+    expect(tdm.moveCalendarDirection).not.toHaveBeenCalled();
+  });
+
+  it('day 粒度：h/l ±1 天（底栏提示的 h l day 必须真能用），j/k 选当天任务', () => {
+    const tdm = makeCalTDM();
+    (tdm.getState as any).mockImplementation(() => ({
+      editorMode: 0,
+      selectedTaskId: 1,
+      lastlineContent: '',
+      isHelpVisible: false,
+      calendarView: { visible: true, granularity: 'day', anchor: '', dayDetail: false },
+      tasks: makeTasks(2),
+    }));
+    const h = new CommandModeHandler();
+    h.handleKey(makeEvent('l'), 'l', tdm, false);
+    expect(tdm.moveCalendarDirection).toHaveBeenCalledWith('right');
+    h.handleKey(makeEvent('h'), 'h', tdm, false);
+    expect(tdm.moveCalendarDirection).toHaveBeenCalledWith('left');
+    h.handleKey(makeEvent('j'), 'j', tdm, false);
+    expect(tdm.moveCalendarDaySelection).toHaveBeenCalledWith(1);
+  });
+});
+
+describe('CommandModeHandler — o/O 不吃计数', () => {
+  it('2o 只新建一条并只进入一次标题编辑（曾连建两条、模式被第二次 Enter 翻回 NORMAL）', () => {
+    const tdm = createMockTDM(makeTasks(2));
+    const h = new CommandModeHandler();
+    h.handleKey(makeEvent('2'), '2', tdm, false);
+    h.handleKey(makeEvent('o'), 'o', tdm, false);
+    expect(tdm.createNewTask).toHaveBeenCalledTimes(1);
+    expect(tdm.createNewTask).toHaveBeenCalledWith('', true);
+    expect(tdm.transition).toHaveBeenCalledTimes(1);
+    h.handleKey(makeEvent('O'), 'O', tdm, false);
+    expect(tdm.createNewTask).toHaveBeenLastCalledWith('', false);
   });
 });

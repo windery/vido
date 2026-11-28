@@ -2,8 +2,9 @@ import { app, BrowserWindow, shell, ipcMain, Menu, clipboard } from 'electron';
 // import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { initializeFileOperations } from './file-operations';
-import { logger, writeLogToFile, getLogFilePath, LogEntry } from './logger';
+import { initializeFileOperations, readThemePref } from './file-operations';
+import { isAppUrl, isTrustedSender } from './ipc-guard';
+import { logger, writeLogToFile, getLogFilePath, sanitizeLogEntry, LogEntry } from './logger';
 import { isDev, getVidoRootDir } from './paths';
 
 // const require = createRequire(import.meta.url);
@@ -90,6 +91,12 @@ function setupAppMenu(): void {
 let win: BrowserWindow | null = null;
 const preload = path.join(__dirname, '../preload/index.mjs');
 const indexHtml = path.join(RENDERER_DIST, 'index.html');
+const appOrigin = { devServerUrl: VITE_DEV_SERVER_URL, indexHtmlPath: indexHtml };
+
+/** 特权 IPC 只接受主窗口顶层帧上的应用页面（远端页面、子帧、其他窗口一律拒绝） */
+function isTrustedFrame(frame: Electron.WebFrameMain | null | undefined): boolean {
+  return isTrustedSender(frame, win?.webContents.mainFrame, appOrigin);
+}
 
 // 聚焦主窗口的 web 内容。**绝不调用 win.focus() / app.focus({ steal: true }) 抢 OS 焦点**：
 // dev 下代码修改会触发 vite HMR 全量重载（did-finish-load）或主进程重启（ready-to-show），
@@ -117,14 +124,18 @@ async function createWindow() {
   };
 
   trace('win:browserwindow-start');
+  const theme = readThemePref();
   win = new BrowserWindow({
     title: 'Vido',
     icon: path.join(process.env.VITE_PUBLIC, 'favicon.ico'),
     width: 1000,
     height: 700,
     show: false, // 等渲染完成再显示，避免白屏并确保显示时立即获得焦点
+    backgroundColor: theme === 'light' ? '#f6f6f8' : '#121212', // 与主题底色一致，首帧前不闪白/闪黑
     webPreferences: {
       preload,
+      // preload 读取：主题（首帧前套用）；测试 API 只在后台测试实例挂载
+      additionalArguments: [`--vido-theme=${theme}`, ...(BACKGROUND ? ['--vido-test-api'] : [])],
       // Warning: Enable nodeIntegration and disable contextIsolation is not secure in production
       // nodeIntegration: true,
 
@@ -193,12 +204,28 @@ async function createWindow() {
     if (!BACKGROUND) focusMainWindow();
   });
 
-  // Make all links open with the browser, not with the application
+  // 新窗口一律不开；https 链接交给系统浏览器
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https:')) shell.openExternal(url);
     return { action: 'deny' };
   });
-  // win.webContents.on('will-navigate', (event, url) => { }) #344
+  // 主窗口只能停留在应用页面：任何导航（链接、脚本、重定向）离开应用都拦下，
+  // 否则远端页面会继承带 preload 的主窗口
+  const blockForeignNavigation = (event: Electron.Event, url: string) => {
+    if (isAppUrl(url, appOrigin)) return;
+    event.preventDefault();
+    // 只记协议：完整 URL 可能带访问凭证/签名，不能写进日志
+    let protocol = 'invalid';
+    try {
+      protocol = new URL(url).protocol;
+    } catch {
+      /* 非法地址 */
+    }
+    logger.warn('MainProcess', 'Blocked navigation away from app', { protocol });
+  };
+  win.webContents.on('will-navigate', blockForeignNavigation);
+  win.webContents.on('will-redirect', blockForeignNavigation);
+  win.webContents.on('will-attach-webview', (event) => event.preventDefault());
 
   // 启动测试服务器：仅后台测试模式启用（测试专用端口 3002，
   // 不得占用正常 dev/F5 实例的端口，也不得在其上暴露测试接口）。
@@ -218,7 +245,7 @@ app
   .then(() => {
     trace('app:ready');
     // 初始化文件操作 IPC 处理器
-    initializeFileOperations();
+    initializeFileOperations(isTrustedFrame);
     trace('main:file-ops');
     // 替换默认菜单，避免 Ctrl+R 被当作重载劫持
     setupAppMenu();
@@ -257,34 +284,18 @@ app.on('activate', () => {
   }
 });
 
-// New window example arg: new windows url
-ipcMain.handle('open-win', (_, arg) => {
-  const childWindow = new BrowserWindow({
-    webPreferences: {
-      preload,
-      nodeIntegration: true,
-      contextIsolation: false,
-    },
-  });
-
-  if (VITE_DEV_SERVER_URL) {
-    childWindow.loadURL(`${VITE_DEV_SERVER_URL}#${arg}`);
-  } else {
-    childWindow.loadFile(indexHtml, { hash: arg });
-  }
-});
-
 // 处理退出应用请求
-ipcMain.on('quit-app', () => {
+ipcMain.on('quit-app', (event) => {
+  if (!isTrustedFrame(event.senderFrame)) return;
   logger.info('MainProcess', '收到退出应用请求');
   app.quit();
 });
 
 // --------- Vido Logger IPC Handler ---------
-ipcMain.handle('write-log', async (_event, logEntry: LogEntry) => {
+ipcMain.handle('write-log', async (event, logEntry: LogEntry) => {
   try {
-    // 直接调用logger的writeLogToFile方法
-    writeLogToFile(logEntry);
+    if (!isTrustedFrame(event.senderFrame)) return { success: false, error: 'Untrusted IPC sender' };
+    writeLogToFile(sanitizeLogEntry(logEntry));
     return { success: true };
   } catch (error) {
     logger.error('MainProcess', 'Failed to write log via IPC', error);
@@ -295,7 +306,8 @@ ipcMain.handle('write-log', async (_event, logEntry: LogEntry) => {
 // --------- System Clipboard Bridge ---------
 // 渲染进程 p/P 粘贴外部复制内容：主进程 clipboard API 无权限/焦点限制，
 // 比 navigator.clipboard.readText()（Chromium 权限模型）可靠得多。
-ipcMain.handle('clipboard-read-text', () => {
+ipcMain.handle('clipboard-read-text', (event) => {
+  if (!isTrustedFrame(event.senderFrame)) return '';
   try {
     return clipboard.readText();
   } catch (error) {
@@ -303,7 +315,8 @@ ipcMain.handle('clipboard-read-text', () => {
     return '';
   }
 });
-ipcMain.handle('clipboard-write-text', (_event, text: string) => {
+ipcMain.handle('clipboard-write-text', (event, text: string) => {
+  if (!isTrustedFrame(event.senderFrame)) return false;
   try {
     clipboard.writeText(String(text ?? ''));
     return true;

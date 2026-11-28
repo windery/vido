@@ -9,7 +9,6 @@ const app = createApp(App);
 import('./initialize').then(async ({ initialize }) => {
   await initialize();
   app.mount('#app').$nextTick(() => {
-    postMessage({ payload: 'removeLoading' }, '*');
 
     // 确保在Vue应用完全挂载后再初始化键盘管理器
     setTimeout(() => {

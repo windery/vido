@@ -6,22 +6,12 @@
   <meta charset="UTF-8" />
   <link rel="icon" type="image/svg+xml" href="/logo.svg" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline';" />
+  <!-- 脚本只允许本地文件（无 unsafe-inline）；图片只允许本地/data（任务内容里的远程图片不会被加载）；
+       不允许插件、框架嵌入与 base 改写。style 保留 unsafe-inline：Vue dev 注入样式与模板 style 属性需要 -->
+  <meta http-equiv="Content-Security-Policy"
+    content="script-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'" />
   <title>Vido</title>
-  <script>
-    // 在应用 JS 加载前应用已保存的主题，避免浅色偏好出现深色闪屏
-    try {
-      var p = JSON.parse(localStorage.getItem('vido.prefs.v1') || '{}');
-      if (p.theme === 'light') {
-        document.documentElement.setAttribute('data-theme', 'light');
-      } else {
-        document.documentElement.setAttribute('data-theme', 'dark');
-        document.documentElement.classList.add('dark');
-      }
-    } catch (e) {
-      document.documentElement.setAttribute('data-theme', 'dark');
-    }
-  </script>
+  <script src="./boot-theme.js"></script>
   <style>
     html,
     body {

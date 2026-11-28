@@ -103,6 +103,11 @@ const WEEKDAY_KEYWORDS: Record<string, Weekday> = {
 };
 
 const REPEAT_KEYWORDS: Array<{ word: string; repeat: ScheduleRepeat }> = [
+  // :help 与 Tab 补全写的是 every day/week/month/year，必须能解析
+  { word: 'every day', repeat: 'daily' },
+  { word: 'every week', repeat: 'weekly' },
+  { word: 'every month', repeat: 'monthly' },
+  { word: 'every year', repeat: 'yearly' },
   { word: 'daily', repeat: 'daily' },
   { word: 'weekly', repeat: 'weekly' },
   { word: 'monthly', repeat: 'monthly' },
@@ -124,6 +129,33 @@ export function parseRepeatKeyword(timeStr: string): { body: string; repeat: Sch
     }
   }
   return { body: trimmed, repeat: undefined };
+}
+
+/** 周几日程的起始日：days 里最近一个即将到来的那天（今天正是则今天），YYYY-MM-DD；无 days 返回 null */
+export function weeklyStartDate(schedule: Schedule, today: Date = new Date()): string | null {
+  const days = schedule.weeklyTime?.days;
+  if (!days?.length) return null;
+  const ahead = Math.min(...days.map((d) => (d - today.getDay() + 7) % 7));
+  const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + ahead);
+  return formatDate(d);
+}
+
+/** 旧存档里「周几 + 显式 repeat」叠加的日程换算成「即将到来的那天 + 同一 repeat」；其余原样返回。
+ *  列表显示、日历展开、Space 完成都先经过这里，三处对同一条旧数据的理解一致。 */
+export function normalizeLegacyWeekly(schedule: Schedule, today: Date = new Date()): Schedule {
+  if (schedule.type !== ScheduleType.WEEKLY || !schedule.repeat) return schedule;
+  const start = weeklyStartDate(schedule, today);
+  return start ? new Schedule(ScheduleType.QUICK, { quickTime: { date: start }, repeat: schedule.repeat }) : schedule;
+}
+
+/** 给 Schedule 加上 repeat，统一成「具体起始日期 + 重复规则」：
+ *  周几日程先落到即将到来的那天（周几规则和 repeat 叠在一起时，列表、日历、存档各自理解不一致）；无日期时用今天兜底 */
+export function withRepeat(schedule: Schedule, repeat: ScheduleRepeat): Schedule {
+  if (schedule.type === ScheduleType.WEEKLY) {
+    const start = weeklyStartDate(schedule);
+    if (start) return new Schedule(ScheduleType.QUICK, { quickTime: { date: start }, repeat });
+  }
+  return applyRepeat(schedule, repeat);
 }
 
 /** 给 Schedule 应用 repeat；无日期时用今天兜底 */
@@ -151,7 +183,7 @@ function parseScheduleBody(timeStr: string): Schedule | null {
   if (trimmed === '明天' || trimmed === 'tomorrow') {
     return createTomorrowSchedule();
   }
-  if (trimmed === '下周' || trimmed === 'next_week') {
+  if (trimmed === '下周' || trimmed === 'next week' || trimmed === 'next_week') {
     const now = new Date();
     const day = now.getDay();
     const daysUntilNextMonday = (8 - (day === 0 ? 7 : day)) % 7 || 7;
@@ -165,21 +197,24 @@ function parseScheduleBody(timeStr: string): Schedule | null {
     ? trimmed.replace(/^每|^every\s*/, '').trim()
     : trimmed;
 
+  // 周几：every/每 → 每周重复；单独的周几 = 即将到来的那一天（今天正是则今天），落成具体日期，
+  // 这样会进日历、会过期（无锚点的「周一」既不知道是哪周，也永远不会过期）
+  const weekdaySchedule = (weekday: Weekday): Schedule => {
+    if (isRecurring) {
+      // every monday = 从即将到来的周一起每周重复（具体起始日期 + weekly，与 ed/ew 同一模型，完成后能滚到下一次）
+      return withRepeat(new Schedule(ScheduleType.WEEKLY, { weeklyTime: { days: [weekday], recurring: true } }), 'weekly');
+    }
+    const d = new Date();
+    d.setDate(d.getDate() + ((weekday - d.getDay() + 7) % 7));
+    return createSpecificDateSchedule(formatDate(d));
+  };
   // 优先全词匹配
   for (const [key, weekday] of Object.entries(WEEKDAY_KEYWORDS)) {
-    if (cleanTrimmed === key) {
-      return new Schedule(ScheduleType.WEEKLY, {
-        weeklyTime: { days: [weekday], recurring: isRecurring },
-      });
-    }
+    if (cleanTrimmed === key) return weekdaySchedule(weekday);
   }
   // 回退到子串匹配
   for (const [key, weekday] of Object.entries(WEEKDAY_KEYWORDS)) {
-    if (cleanTrimmed.includes(key)) {
-      return new Schedule(ScheduleType.WEEKLY, {
-        weeklyTime: { days: [weekday], recurring: isRecurring },
-      });
-    }
+    if (cleanTrimmed.includes(key)) return weekdaySchedule(weekday);
   }
 
   // 202603061513 → 2026-03-06 15:13:00
@@ -191,12 +226,9 @@ function parseScheduleBody(timeStr: string): Schedule | null {
     const mm = trimmed.slice(10, 12);
     return createSpecificDateTimeSchedule(`${y}-${m}-${d} ${hh}:${mm}:00`);
   }
-  // 20260306 → 2026-03-06（无时间 → 默认上午 10:00）
+  // 20260306 → 2026-03-06（无时间 = 全天，与快捷「Today/Tomorrow」一致）
   if (/^\d{8}$/.test(trimmed)) {
-    const y = trimmed.slice(0, 4);
-    const m = trimmed.slice(4, 6);
-    const d = trimmed.slice(6, 8);
-    return createSpecificDateTimeSchedule(`${y}-${m}-${d} 10:00:00`);
+    return createSpecificDateSchedule(`${trimmed.slice(0, 4)}-${trimmed.slice(4, 6)}-${trimmed.slice(6, 8)}`);
   }
   // 15:33 或 15:33:00 → 今天的时间
   if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(trimmed)) {
@@ -213,8 +245,8 @@ function parseScheduleBody(timeStr: string): Schedule | null {
     return createSpecificDateTimeSchedule(dt);
   }
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-    // 纯日期无时间 → 默认上午 10:00
-    return createSpecificDateTimeSchedule(`${trimmed} 10:00:00`);
+    // 纯日期无时间 = 全天（曾默认 10:00，当天 10 点后刚输完就显示 10:00 (expired)）
+    return createSpecificDateSchedule(trimmed);
   }
 
   if (trimmed.includes('-') || trimmed.includes('到')) {
@@ -252,11 +284,87 @@ export function parseScheduleFromString(timeStr: string): Schedule | null {
   }
   const base = parseScheduleBody(body);
   if (!base) return null;
-  return repeat ? applyRepeat(base, repeat) : base;
+  return repeat ? withRepeat(base, repeat) : base;
 }
 
-export function isScheduleExpired(schedule: Schedule): boolean {
-  const now = new Date();
+/** 重复规则是否在 cur 这天出现（base 为起始日；与日历展开同一判定） */
+export function repeatMatches(cur: Date, base: Date, repeat: ScheduleRepeat): boolean {
+  if (cur < base) return false; // 重复只从起始日往后展开
+  switch (repeat) {
+    case 'daily': return true;
+    case 'weekly': return cur.getDay() === base.getDay();
+    case 'monthly': return cur.getDate() === base.getDate();
+    default: return cur.getMonth() === base.getMonth() && cur.getDate() === base.getDate();
+  }
+}
+
+/** 重复日程在 today 当天或之后的下一次出现日期（YYYY-MM-DD）；起始日在今天及以后则就是起始日 */
+export function nextOccurrence(dateStr: string, repeat: ScheduleRepeat, today: Date): string {
+  const base = parseDate(dateStr);
+  if (!base) return dateStr;
+  const cur = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  if (cur <= base) return dateStr;
+  for (let i = 0; i < 366 * 4; i++) {
+    if (repeatMatches(cur, base, repeat)) return formatDate(cur);
+    cur.setDate(cur.getDate() + 1);
+  }
+  return dateStr;
+}
+
+/** 日程的锚点日期（YYYY-MM-DD）：quick 的 date / time 与 range 的开始日；没有返回 null */
+function anchorDate(s: Schedule): string | null {
+  if (s.quickTime?.date) return s.quickTime.date;
+  const raw = s.type === ScheduleType.RANGE ? s.rangeTime?.startDateTime : s.quickTime?.time;
+  const m = raw?.match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : null;
+}
+
+/** 把日程整体平移 days 天（时刻不变；range 的起止一起移） */
+function shiftSchedule(s: Schedule, days: number): Schedule {
+  const shift = (raw: string | undefined): string | undefined => {
+    if (!raw) return raw;
+    const m = raw.match(/^(\d{4}-\d{2}-\d{2})(.*)$/);
+    const d = m && parseDate(m[1]);
+    if (!d) return raw;
+    d.setDate(d.getDate() + days);
+    return formatDate(d) + m![2];
+  };
+  return new Schedule(s.type, {
+    quickTime: s.quickTime ? { date: shift(s.quickTime.date), time: shift(s.quickTime.time) } : undefined,
+    weeklyTime: s.weeklyTime,
+    rangeTime: s.rangeTime ? { startDateTime: shift(s.rangeTime.startDateTime)!, endDateTime: shift(s.rangeTime.endDateTime)! } : undefined,
+    repeat: s.repeat,
+  });
+}
+
+/**
+ * 完成一次重复任务：返回排到「当前这次之后的下一次」的日程（任务保持未完成）。
+ * 不是重复日程返回 null（照常标记完成）。旧存档的单日「every 周几」先转成具体日期 + weekly。
+ */
+export function advanceRepeat(schedule: Schedule | undefined, today: Date = new Date()): { schedule: Schedule; date: string } | null {
+  if (!schedule) return null;
+  let s = normalizeLegacyWeekly(schedule, today);
+  if (s.type === ScheduleType.WEEKLY && s.weeklyTime?.recurring && s.weeklyTime.days?.length === 1 && !s.repeat) {
+    s = withRepeat(s, 'weekly');
+  }
+  if (!s.repeat) return null;
+  const base = anchorDate(s);
+  const baseDate = base ? parseDate(base) : null;
+  if (!base || !baseDate) return null;
+  const current = parseDate(nextOccurrence(base, s.repeat, today))!;
+  const cur = new Date(current.getFullYear(), current.getMonth(), current.getDate() + 1);
+  for (let i = 0; i < 366 * 4; i++, cur.setDate(cur.getDate() + 1)) {
+    if (repeatMatches(cur, baseDate, s.repeat)) {
+      const days = Math.round((cur.getTime() - baseDate.getTime()) / 86_400_000);
+      return { schedule: shiftSchedule(s, days), date: formatDate(cur) };
+    }
+  }
+  return null;
+}
+
+export function isScheduleExpired(schedule: Schedule, now: Date = new Date()): boolean {
+  // 重复日程永远有下一次，不算过期（曾让每天重复的任务第二天起一直挂着 (expired)）
+  if (schedule.repeat) return false;
 
   switch (schedule.type) {
     case ScheduleType.QUICK: {
@@ -307,10 +415,12 @@ export function migrateSchedule(raw: any): Schedule | undefined {
 
   // 已经是新版格式直接构造返回
   if (['quick', 'time', 'weekly', 'range'].includes(oldType)) {
+    // 必须带上 repeat：加载与撤销/重做都经过这里，漏掉会在重启或按 u 后静默抹掉所有重复设置
     return new Schedule(oldType as ScheduleType, {
       quickTime: raw.quickTime,
       weeklyTime: raw.weeklyTime,
       rangeTime: raw.rangeTime,
+      repeat: raw.repeat,
     });
   }
 
@@ -377,10 +487,11 @@ function dayDiff(dateStr: string, today: Date): number | null {
  * 状态：today=今天 / overdue=过期 / upcoming=未来7天内 / normal=其他
  */
 export function getScheduleDisplay(
-  schedule: Schedule,
+  rawSchedule: Schedule,
   now: Date = new Date()
 ): ScheduleDisplay {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const schedule = normalizeLegacyWeekly(rawSchedule, today);
 
   // 周类型：每周重复，保持原文案
   if (schedule.type === ScheduleType.WEEKLY) {
@@ -430,6 +541,8 @@ export function getScheduleDisplay(
   }
 
   if (!dateStr) return { text: fallback || schedule.getDisplayText(), status: 'normal' };
+  // 重复日程：起始日已过则显示下一次出现（每天重复 → 每天都是 Today）
+  if (schedule.repeat) dateStr = nextOccurrence(dateStr, schedule.repeat, today);
 
   const diff = dayDiff(dateStr, today);
   let status: ScheduleStatus = 'normal';
@@ -445,12 +558,12 @@ export function getScheduleDisplay(
     // 明天也显示具体日期（统一：日期提示用日期，不用文字）
     text = timeStr ? `${dateStr} ${timeStr}` : dateStr;
   } else if (diff === -1) {
-    text = 'Yesterday';
+    text = timeStr ? `Yesterday ${timeStr}` : 'Yesterday';
   } else if (diff !== null && diff > 1 && diff <= 7) {
     // 未来一周内：直接显示具体日期（周几太不明显）
     text = timeStr ? `${dateStr} ${timeStr}` : dateStr;
   } else {
-    text = dateStr; // 远期：保持原始日期
+    text = timeStr ? `${dateStr} ${timeStr}` : dateStr; // 更早的过期 / 远期：原始日期（有时刻带时刻）
   }
   return { text, status };
 }

@@ -43,6 +43,7 @@
 import { computed } from 'vue';
 import { EditorMode } from '../domain/editor';
 import { useTaskState } from '../composables/use-task-state';
+import { configNavTotal } from '../domain/keyboard/config-key-handler';
 import { t } from '../i18n';
 
 // 使用新的统一状态管理架构
@@ -67,11 +68,12 @@ const taskCounter = computed(() => {
 const configModeText = computed(() => {
   const cs = selectedTask.value?.configState;
   const nav = configNavIndex.value;
-  const navPos = (total: number) => (nav > 0 && total > 0 ? ` [${nav}/${total}]` : '');
+  const total = configNavTotal(selectedTask.value, cs);
+  const navPos = nav > 0 && total > 0 ? ` [${nav}/${total}]` : '';
   switch (cs) {
-    case 'schedule-select': return t('mode.configSchedule') + navPos(5);
-    case 'priority-select': return t('mode.configPriority') + navPos(4);
-    case 'tags-select': return t('mode.configTags') + navPos((selectedTask.value?.tags?.length || 0) + 2);
+    case 'schedule-select': return t('mode.configSchedule') + navPos;
+    case 'priority-select': return t('mode.configPriority') + navPos;
+    case 'tags-select': return t('mode.configTags') + navPos;
     case 'schedule-edit': return t('mode.configScheduleEdit');
     case 'tags-edit': return t('mode.configTagsEdit');
     default: return t('mode.config');
@@ -83,6 +85,7 @@ const configModeText = computed(() => {
 const calendarStatusText = computed(() => {
   if (!calendarVisible.value) return '';
   const g = calendarView.value?.granularity;
+  if (calendarView.value?.dayDetail) return t('mode.calendarDetail');
   if (g === 'week') return t('mode.calendarWeek');
   if (g === 'day') return t('mode.calendarDay');
   return t('mode.calendar');

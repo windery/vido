@@ -1,10 +1,11 @@
 <template>
-    <!-- 空态：居中提示「No tasks / Press ? for help」；搜索无结果给 vim E486 错误样式 -->
+    <!-- 空态：居中提示「No tasks / o new task · ? help」（首次打开第一件事是新建，直接给出入口）；
+         搜索无结果给 vim E486 错误样式 -->
     <div class="empty-buffer">
         <div v-if="isSearching" class="vim-error">E486: Pattern not found: {{ searchTerm }}</div>
         <div v-else class="empty-hint">
             <div class="no-tasks">No tasks</div>
-            <div class="help-line">Press <span class="wk">?</span> for help</div>
+            <div class="help-line"><span class="wk">o</span> new task · <span class="wk">?</span> help</div>
         </div>
     </div>
 </template>
@@ -28,7 +29,7 @@ defineProps<Props>();
     font-family: 'SF Mono', 'Monaco', 'Inconsolata', 'Roboto Mono', monospace;
 }
 
-/* 空态提示：两行居中——无任务 + 按 ? 获取帮助 */
+/* 空态提示：两行居中——无任务 + 新建/帮助入口 */
 .empty-hint {
     display: flex;
     flex-direction: column;

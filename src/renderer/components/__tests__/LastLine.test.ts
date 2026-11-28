@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { nextTick } from 'vue';
@@ -170,6 +172,24 @@ describe('LastLine — 命令补全（灰色候选 + Tab 循环）', () => {
     expect(store.state.lastlineContent).toBe(':schedule'); // 循环回第一个
   });
 
+  it(':sort / :theme / :p 空格后 Tab 补全参数（灰色预览 + 循环）', async () => {
+    store.updateLastlineContent(':sort pr');
+    const wrapper = mount(LastLine);
+    await nextTick();
+    expect(wrapper.find('.ghost').text()).toBe('iority');
+    const input = wrapper.find('input');
+    await input.trigger('keydown', { key: 'Tab' });
+    expect(store.state.lastlineContent).toBe(':sort priority');
+
+    store.updateLastlineContent(':theme ');
+    await nextTick();
+    await input.trigger('input');
+    await input.trigger('keydown', { key: 'Tab' });
+    expect(store.state.lastlineContent).toBe(':theme dark');
+    await input.trigger('keydown', { key: 'Tab' });
+    expect(store.state.lastlineContent).toBe(':theme light');
+  });
+
   it('补全后键入新字符重置循环，回到首个候选', async () => {
     store.updateLastlineContent(':s');
     const wrapper = mount(LastLine);
@@ -290,10 +310,24 @@ describe('LastLine — schedule 参数补全（关键字/日期/时间）', () =
     expect(wrapper.find('.ghost').exists()).toBe(false);
   });
 
-  it('非 schedule 命令无参数补全', async () => {
-    store.updateLastlineContent(':sort ');
+  it('没有固定参数的命令（:new 标题）无参数补全', async () => {
+    store.updateLastlineContent(':new ');
     const wrapper = mount(LastLine);
     await nextTick();
     expect(wrapper.find('.ghost').exists()).toBe(false);
+  });
+});
+
+describe('LastLine 渲染层样式契约', () => {
+  // input 文本必须始终透明、只由 .display-text 绘制；聚焦时恢复颜色会两层叠印、滚动时错位重影
+  const sfc = readFileSync(resolve(__dirname, '../LastLine.vue'), 'utf-8');
+  const style = sfc.slice(sfc.indexOf('<style'));
+
+  it('.command-input 的任何状态都不设置非透明文字颜色（placeholder 除外：空输入时渲染层无文字）', () => {
+    for (const m of style.matchAll(/\.command-input([^{,]*)\{([^}]*)\}/g)) {
+      if (m[1].includes('::placeholder')) continue;
+      const color = m[2].match(/(?:^|[;\s])color:\s*([^;]+);/);
+      if (color) expect(color[1].trim(), `.command-input${m[1]}`).toBe('transparent');
+    }
   });
 });

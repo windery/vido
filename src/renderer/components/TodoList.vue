@@ -7,7 +7,7 @@
             <!-- Main editing area -->
             <div class="vim-content" ref="contentRef">
                 <!-- 当前定位组（主任务 + 其子任务）的超细绿线框 -->
-                <div v-if="boxStyle" class="group-box"
+                <div v-if="boxStyle && !calendarVisible" class="group-box"
                     :style="{ top: boxStyle.top + 'px', height: boxStyle.height + 'px', left: boxStyle.left + 'px', width: boxStyle.width + 'px' }"></div>
                 <!-- 日期视图（g c 进入） -->
                 <CalendarView v-if="calendarVisible" :tasks="filteredTasks"
@@ -33,7 +33,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, computed, watchEffect, ref, watch } from 'vue';
+import { nextTick, onMounted, onUnmounted, computed, watchEffect, ref, watch } from 'vue';
 import { Task, TaskState } from '../domain/task';
 import { useTaskState } from '../composables/use-task-state';
 import { getKeyboardManager } from '../domain/keyboard/keyboard-manager';
@@ -101,14 +101,20 @@ function measureGroup(): void {
     };
 }
 
-// 选中/列表变化 → 重测；滚动时行位置变化 → 重测
+// 选中/列表变化、从日历回到列表 → 重测；滚动、窗口缩放时行位置变化 → 重测
+// （日历打开时列表不在 DOM 中，旧坐标的框必须隐藏，否则会透到日历上）
 watchEffect(() => {
     void groupBox.value;
     void selectedTask.value?.id;
+    void calendarVisible.value;
     nextTick(measureGroup);
 });
 onMounted(() => {
     contentRef.value?.addEventListener('scroll', measureGroup, { passive: true });
+    window.addEventListener('resize', measureGroup);
+});
+onUnmounted(() => {
+    window.removeEventListener('resize', measureGroup);
 });
 
 // 搜索关键词：提取 /xxx 中的 xxx，用于任务标题高亮

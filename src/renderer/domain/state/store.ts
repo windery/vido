@@ -3,14 +3,15 @@
  * 组合 TaskListManager + 编辑器模式 + UI 状态
  */
 
+import type { CopyKind } from '../operations/task-crud';
 import { reactive } from 'vue';
 import { TaskListManager } from '../manager/task-list-manager';
-import { TaskList, taskMatchesSearch } from '../entities/task-list';
+import { TaskList, taskMatchesSearch, visibleUnderSearch } from '../entities/task-list';
 import { Task, TaskState } from '../task';
 import { EditorMode } from '../editor';
 import { StateMachine, deriveTaskState } from '../state-machine';
 import { logger } from '../../utils/logger';
-import { migrateSchedule } from '../../utils/schedule-helper';
+import { migrateSchedule, withRepeat, advanceRepeat } from '../../utils/schedule-helper';
 import { Schedule, ScheduleRepeat, ScheduleType } from '../schedule';
 import { getCurrentDate, formatDate, parseDate } from '../../utils/date-formatter';
 import { collectTasksInRange, calendarGridCells } from '../../utils/calendar';
@@ -64,6 +65,29 @@ export class Store {
   /** 命令/搜索历史（含 : 或 / 前缀，vim 语义：成功执行的才入栈），供 lastline ↑/↓ 浏览 */
   private lastlineHistory: string[] = [];
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  /** o/O 新建、标题仍为空的任务 id：退出标题编辑时若仍为空则撤回这次新建 */
+  private pendingNewTaskId: number | null = null;
+  /** 进入标题编辑时的原标题：给已有任务改名后按 Esc 用来还原 */
+  private titleEditOrigin: { id: number; title: string } | null = null;
+  /** 草稿/改名开始前的历史检查点：取消时整体还原（任务列表 + 历史栈 + 位置），重做分支原样保留 */
+  private editCheckpoint: { items: Task[]; history: Store['history']; historyIndex: number } | null = null;
+
+  private takeEditCheckpoint(): void {
+    this.editCheckpoint = { items: this.snap(), history: this.history.slice(), historyIndex: this.historyIndex };
+  }
+
+  /** 回到检查点：本次草稿/改名产生的数据与撤销记录全部消失，之前能 Ctrl-R 的仍能 Ctrl-R */
+  private rollbackToEditCheckpoint(): boolean {
+    const cp = this.editCheckpoint;
+    this.editCheckpoint = null;
+    if (!cp) return false;
+    this.history = cp.history;
+    this.historyIndex = cp.historyIndex;
+    this.restore(cp.items);
+    this.changed();
+    this.scheduleSave();
+    return true;
+  }
   private flashTimer: ReturnType<typeof setTimeout> | null = null;
 
   afterChange(cb: () => void): void { this._onChange = cb; }
@@ -134,6 +158,8 @@ export class Store {
     });
     this.manager.list = new TaskList(normalized);
     this.syncSelection();
+    // 撤销/重做可能把选中还原到被搜索隐藏的任务上：落回可见集（屏幕上没有的任务不能被 dd/Space 作用到）
+    this.keepSelectionVisible();
   }
 
   /** 更新选中任务 status；进入文本编辑态时开新撤销会话，保证各次编辑独立成历史 */
@@ -232,12 +258,38 @@ export class Store {
     return f && f.startsWith('/') && f.length > 1 ? f.slice(1) : '';
   }
 
-  /** 搜索确认：让选中项落在匹配集合内（vido.html 行为：选中第一个匹配） */
+  /** 屏幕上可见的任务：搜索激活时为匹配集，否则全部。所有「按位置」的导航/删除落点都以它为准，
+   *  保证选中项永远是看得见的那一个（搜索态 dd 曾删掉屏幕外的隐藏任务）。 */
+  visibleTasks(): Task[] {
+    const items = this.manager.list.items;
+    if (!this.isSearchActive()) return items;
+    const term = this.getSearchTerm();
+    return items.filter((t) => visibleUnderSearch(t, term));
+  }
+
+  /** 有选中项且它在屏幕上看得见（搜索过滤下才可能看不见） */
+  private isSelectionVisible(): boolean {
+    return this.visibleTasks().some((t) => t.selected);
+  }
+
+  /** 选中项必须在可见集内：不在则落到可见集第 fallbackIdx 个（越界取末项）；可见集为空则取消选中 */
+  private keepSelectionVisible(fallbackIdx = 0): void {
+    const visible = this.visibleTasks();
+    if (visible.some((t) => t.selected)) return;
+    if (visible.length === 0) this.manager.deselectAll();
+    else this.manager.selectTask(visible[Math.min(Math.max(fallbackIdx, 0), visible.length - 1)].id);
+    this.syncSelection();
+  }
+
+  /** 搜索确认：让选中项落在匹配集合内（vido.html 行为：选中第一个匹配；无匹配则不留隐藏的选中项） */
   applySearch(filter?: string): void {
     const term = filter ?? this.getSearchTerm();
-    const visible = this.manager.list.items.filter((t) => taskMatchesSearch(t, term));
+    const visible = this.manager.list.items.filter((t) => visibleUnderSearch(t, term));
     if (visible.length > 0 && !visible.some((t) => t.selected)) {
       this.manager.selectTask(visible[0].id);
+      this.syncSelection();
+    } else if (visible.length === 0 && this.isSearchActive()) {
+      this.manager.deselectAll();
       this.syncSelection();
     }
     this.changed();
@@ -279,6 +331,7 @@ export class Store {
     if (this.state.lastlineContent.startsWith('/')) {
       this.state.lastlineContent = '';
     }
+    this.keepSelectionVisible();
     this.changed();
     logger.info('Store', 'clear search');
   }
@@ -362,8 +415,16 @@ export class Store {
     if (this.isSearchActive()) { this.searchNext(-1); return; }
     this.manager.selectPrevious(); this.syncSelection(); this.changed();
   }
-  goToFirst(): void { this.resetConfigNav(); this.resetVisual(); this.manager.goToFirst(); this.syncSelection(); this.changed(); }
-  goToLast(): void { this.resetConfigNav(); this.resetVisual(); this.manager.goToLast(); this.syncSelection(); this.changed(); }
+  goToFirst(): void { this.goToVisible('first'); }
+  goToLast(): void { this.goToVisible('last'); }
+  private goToVisible(which: 'first' | 'last'): void {
+    this.resetConfigNav();
+    this.resetVisual();
+    const visible = this.visibleTasks();
+    if (visible.length > 0) this.manager.selectTask(visible[which === 'first' ? 0 : visible.length - 1].id);
+    this.syncSelection();
+    this.changed();
+  }
 
   /** nav 高亮是面板瞬态 UI：任务移动时清理，防止高亮残留到其他任务 */
   private resetConfigNav(): void {
@@ -383,26 +444,65 @@ export class Store {
     return !!(f && f.startsWith('/') && f.length > 1);
   }
   createNewTask(title?: string, after?: boolean): any {
+    // 搜索过滤下新建：新任务不匹配搜索词，会在看不见的行里编辑——先退出过滤
+    if (this.isSearchActive()) this.clearSearch();
+    if (!title) this.takeEditCheckpoint(); // 空草稿：取消时整体回到新建之前
     let result: any;
     this.mutate(() => { result = this.manager.createNewTask(title, after); });
     this.syncSelection();
+    this.pendingNewTaskId = title ? null : result.id;
     logger.info('Store', 'create task', { id: result.id, title: result.title });
     return result;
+  }
+
+  /** 退出标题编辑时调用：o/O 新建后标题仍为空（且没写内容）就撤回这次新建，不留「[No title]」垃圾任务。
+   *  回到新建前的检查点（列表 + 撤销历史），u 不会撤销一个看不见的空任务，之前的重做分支也不丢。返回是否撤回。 */
+  discardEmptyNewTask(): boolean {
+    const id = this.pendingNewTaskId;
+    this.pendingNewTaskId = null;
+    const task = this.manager.list.selected;
+    if (id === null || !task || task.id !== id || task.title.trim() !== '' || task.content.trim() !== '') {
+      if (id !== null) this.editCheckpoint = null; // 草稿已有内容：保留新建，检查点作废
+      return false;
+    }
+    if (!this.rollbackToEditCheckpoint()) {
+      this.mutate(() => this.manager.deleteSelectedTask());
+      this.syncSelection();
+    }
+    logger.info('Store', 'discard empty task', { id });
+    return true;
   }
   deleteSelectedTask(): void {
     const task = this.manager.list.selected;
     const id = task?.id;
     const title = task?.title;
-    this.mutate(() => this.manager.deleteSelectedTask());
+    const visIdx = this.visibleTasks().findIndex((t) => t.selected);
+    // 只删屏幕上看得见的选中项：选中项被搜索隐藏时什么都不做（兜底）
+    if (!task || !this.isSelectionVisible()) return;
+    this.mutate(() => {
+      this.manager.deleteSelectedTask();
+      this.keepSelectionVisible(visIdx); // 搜索态：落到下一个可见匹配，没有了就取消选中
+    });
     this.syncSelection();
     logger.info('Store', 'delete task', { id, title });
   }
+  /** Space：普通任务切换完成；未完成的重复任务则「完成这一次」——日程排到下一次出现、任务保持未完成（u 可撤销） */
   toggleTaskCompletion(): void {
+    const sel = this.manager.list.selected;
+    if (!this.isSelectionVisible()) return; // 被搜索隐藏的选中项不能被 Space 作用到
+    const next = sel && !sel.completed ? advanceRepeat(sel.schedule) : null;
+    if (sel && next) {
+      this.mutate(() => this.manager.updateTaskProperty(sel.id, 'schedule', next.schedule));
+      this.setFlashMessage(t('flash.repeatNext', { date: next.date }));
+      logger.info('Store', 'complete repeat', { id: sel.id, next: next.date });
+      return;
+    }
     this.mutate(() => this.manager.toggleTaskCompletion());
     const task = this.manager.list.selected;
     logger.info('Store', 'toggle complete', { id: task?.id, completed: task?.completed });
   }
   toggleFlag(): void {
+    if (!this.isSelectionVisible()) return;
     this.mutate(() => this.manager.toggleFlag());
     const task = this.manager.list.selected;
     logger.info('Store', 'toggle flag', { id: task?.id, flagged: task?.flagged });
@@ -429,12 +529,9 @@ export class Store {
       this.manager.updateTaskProperty(
         taskId,
         'schedule',
-        new Schedule(s.type, {
-          quickTime: s.quickTime,
-          weeklyTime: s.weeklyTime,
-          rangeTime: s.rangeTime,
-          repeat,
-        })
+        repeat
+          ? withRepeat(s, repeat) // 周几日程会先落成具体起始日期，保证列表/日历/存档同一含义
+          : new Schedule(s.type, { quickTime: s.quickTime, weeklyTime: s.weeklyTime, rangeTime: s.rangeTime })
       );
     });
     logger.info('Store', 'set schedule repeat', { taskId, repeat });
@@ -709,7 +806,36 @@ export class Store {
     this.changed();
     logger.info('Store', 'open task from calendar', { taskId: id });
   }
-  startTitleEditing(): void { this.manager.startTitleEditing(); this.changed(); }
+  startTitleEditing(): void {
+    const sel = this.manager.list.selected;
+    this.titleEditOrigin = sel ? { id: sel.id, title: sel.title } : null;
+    // 改名（非新建草稿）也先记检查点：Esc 放弃时连同本次的撤销记录一起还原
+    if (sel && this.pendingNewTaskId !== sel.id) this.takeEditCheckpoint();
+    this.manager.startTitleEditing();
+    this.changed();
+  }
+
+  /** 退出标题编辑（已切回 NORMAL 后调用）。
+   *  - o/O 新建的任务：Esc 与 Enter 都保留已输入的标题（vim 的 o 是插入一行），只有留空才撤回这次新建；
+   *  - 给已有任务改名：Enter 保存，Esc 放弃本次修改回到原标题（与配置输入框 Esc 取消一致），本次编辑不留撤销记录。 */
+  finishTitleEditing(cancel: boolean): void {
+    const origin = this.titleEditOrigin;
+    this.titleEditOrigin = null;
+    const isNewDraft = origin !== null && this.pendingNewTaskId === origin.id;
+    if (this.discardEmptyNewTask() || isNewDraft || !origin) return;
+    if (!cancel) {
+      this.editCheckpoint = null; // Enter 保存：本次编辑照常留在历史里
+      this.keepSelectionVisible(); // 搜索中改名后可能不再匹配：选中项落回可见集
+      return;
+    }
+    // Esc 放弃：按会话整体回到检查点——即使中途改了又改回原标题，中间输入已截断的重做分支也要还原
+    if (!this.rollbackToEditCheckpoint()) {
+      this.manager.updateTaskProperty(origin.id, 'title', origin.title);
+      this.changed();
+      this.scheduleSave();
+    }
+    logger.info('Store', 'cancel title edit', { id: origin.id, title: origin.title });
+  }
   startContentNavigation(): void { this.setTaskStatus(TaskState.CONTENT_NAVIGATION); this.changed(); }
   setConfigState(id: number, s: string | undefined): void {
     // 关闭/切换配置 section 时清理残留的 nav 导航高亮
@@ -748,6 +874,7 @@ export class Store {
   deleteWordForward(): void { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.deleteWordForward()); logger.info('Store', 'delete word', { taskId: id, dir: 'forward' }); }
   deleteWordBackward(): void { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.deleteWordBackward()); logger.info('Store', 'delete word', { taskId: id, dir: 'backward' }); }
   deleteWordEnd(): void { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.deleteWordEnd()); logger.info('Store', 'delete word', { taskId: id, dir: 'end' }); }
+  deleteChangeWord(): void { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.deleteChangeWord()); logger.info('Store', 'delete word', { taskId: id, dir: 'change' }); }
   deleteToLineEnd(): void { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.deleteToLineEnd()); logger.info('Store', 'delete to line end', { taskId: id }); }
   deleteToLineStart(): void { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.deleteToLineStart()); logger.info('Store', 'delete to line start', { taskId: id }); }
   deleteToFirstLine(): void { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.deleteToFirstLine()); logger.info('Store', 'delete to first line', { taskId: id }); }
@@ -757,9 +884,14 @@ export class Store {
   swapCaseAtCursor(): void { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.swapCaseAtCursor()); logger.info('Store', 'swap case', { taskId: id }); }
 
   // 内容剪贴板（y 复制 / p 粘贴）
-  copyLine(): void { this.setContentClipboard(this.manager.copyText('line'), true); }
-  copyWord(): void { this.setContentClipboard(this.manager.copyText('word'), false); }
-  copyToLineEnd(): void { this.setContentClipboard(this.manager.copyText('toEnd'), false); }
+  copyLine(): void { this.copyMotion('line'); }
+  copyWord(): void { this.copyMotion('word'); }
+  copyToLineEnd(): void { this.copyMotion('toEnd'); }
+  /** y + motion：按行的范围（yy/ygg/yG）以整行模式进剪贴板，其余字符式 */
+  copyMotion(kind: CopyKind): void {
+    const linewise = kind === 'line' || kind === 'toFirstLine' || kind === 'toLastLine';
+    this.setContentClipboard(this.manager.copyText(kind), linewise);
+  }
   pasteAfter(): void { const cb = this.contentClipboard; if (cb) { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.pasteText(cb.text, cb.isLine, false)); logger.info('Store', 'paste content', { taskId: id }); } }
   pasteBefore(): void { const cb = this.contentClipboard; if (cb) { const id = this.manager.list.selected?.id; this.mutate(() => this.manager.pasteText(cb.text, cb.isLine, true)); logger.info('Store', 'paste content', { taskId: id }); } }
   /** p/P 粘贴外部文本（系统剪贴板）：字符式多行切行插入 */
@@ -903,12 +1035,20 @@ export class Store {
     logger.info('Store', 'sort tasks', { type, count: this.manager.list.items.length });
   }
   copySelectedTask(): void { this.manager.copySelectedTask(); }
-  pasteTask(): void {
-    const fromId = this.manager.clipboard?.sourceId;
-    this.mutate(() => this.manager.pasteTask());
+  /** p / P：粘贴 yy 复制的任务到选中任务之后 / 之前；剪贴板为空时只提示，不记数据变更。返回是否粘贴 */
+  pasteTask(before = false): boolean {
+    if (!this.manager.clipboard) {
+      this.setFlashMessage(t('flash.nothingToPaste'));
+      return false;
+    }
+    const fromId = this.manager.clipboard.sourceId;
+    this.mutate(() => this.manager.pasteTask(before));
     this.syncSelection();
+    // 搜索过滤下粘出来的副本若不匹配，会成为看不见的选中项：退出过滤让用户看到它
+    if (this.isSearchActive() && !this.visibleTasks().some((t) => t.selected)) this.clearSearch();
     const selected = this.manager.list.selected;
-    logger.info('Store', 'paste task', { newId: selected?.id, fromId });
+    logger.info('Store', 'paste task', { newId: selected?.id, fromId, before });
+    return true;
   }
   exitContentNavigation(): void { this.setTaskStatus(TaskState.SELECTED); this.changed(); }
   transition(trigger: string, ctx?: any): any { const r = this._transition(trigger, ctx); this.changed(); return r; }
@@ -932,7 +1072,10 @@ export class Store {
     if (trigger === 'Enter' && this.state.lastlineVisible) this.state.lastlineVisible = false;
     if (trigger === 'Escape') {
       if (this.state.lastlineVisible) this.state.lastlineVisible = false;
-      if (this.state.lastlineContent?.startsWith('/')) this.state.lastlineContent = '';
+      if (this.state.lastlineContent?.startsWith('/')) {
+        this.state.lastlineContent = '';
+        this.keepSelectionVisible();
+      }
       // 退出导航/编辑时清理可视选区（changed 由 transition 统一触发）
       if (this.state.visual.active) this.state.visual.active = false;
     }

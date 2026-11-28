@@ -24,20 +24,20 @@ schedule:    schedule-select ──Enter──→ schedule-edit ──Enter/Esc�
 priority:    priority-select  (只有 select，1/2/3 直接选，选后留在 priority-select)
 tags:        tags-select ──Enter──→ tags-edit ──Enter/Esc──→ tags-select
 
-J/K 在 select 状态间切换（同一任务的配置项，纵向列表用纵向键）:  schedule-select ←→ priority-select ←→ tags-select
+J/K 在 select 状态间切换（同一任务的配置项，纵向列表用纵向键；J = 下一段、K = 上一段，循环）:  schedule-select → priority-select → tags-select；面板标题条右侧 ◷ ! # 指示当前段
 j/k/0/$ 进入 nav 态（焦点锁定当前任务，绝不切换任务）：j/0 → 第一项、k/$ → 最后一项（固定起点）；nav 内 j/k 逐项移动、0/$ 直达首/尾、Enter 选中高亮项（唯一生效路径）后退出 nav 回 select；Esc 退出 nav 回 select（再 Esc 关面板）
 Esc 关闭配置（edit 态先取消回 select，再 Esc 关闭）
 ```
 
 **面板内前缀键（c = 配置导航前缀，单一命名空间，杜绝 cc 开/清歧义）**：
 - `c` 导航前缀（600ms 窗口）：`cc` 收起面板（与 normal 模式 `cc` 组成对称开关，**绝不清除**）、`cs/cp/ct` 直达 日程/优先级/标签、`cd/cw/cm/cy` 清除对应 repeat
-- `x` = 清除当前配置项（tags 高亮某标签时只删该标签、否则清空全部；schedule/priority 直接清除）
+- `x` = 清除当前配置项（tags 只删高亮的那个标签，无高亮时只提示、不动数据；schedule/priority 直接清除）；`X` = 清空全部标签（单删与全清分开，按错序号再按 x 绝不会全清）
 - `e` 重复前缀：`ed/ew/em/ey` 设置每天/每周/每月/每年重复
 - `j/k/0/$` 进入 **nav 态**（**绝不切任务**）：候选固定排序（schedule：今天→明天→下周→自定义；priority：!!!→!!→!；tags：各标签→Add；清除不在导航内，用 `x` 键），**j/0 → 第一项、k/$ → 最后一项**；nav 内 j/k 逐项移动、0/$ 直达首/尾、`Enter` 选中高亮项（唯一生效路径）→ 退出 nav 回 select；`Esc` 退出 nav 回 select；不按 j/k 时保留原快捷流（1/2/3 直接选、Enter 打开输入）
-- **tags-select 数字直达**：`1-9` 跳转到第 N 个标签（nav 高亮，chip 编号前缀即跳转目标）；**连按数字在 600ms 窗口内累加成多位序号**（`3→33`，标签多时 `12` 直达第 12 个），编号不存在则**取消高亮**（显示与操作一致）；`x` 删除高亮标签、无高亮时清空全部；`Enter` 高亮标签时无操作（只在 Add 上打开输入）——删除唯一入口是 `x`，绝不复用 Enter/d
+- **tags-select 数字直达**：`1-9` 跳转到第 N 个标签（nav 高亮，chip 编号前缀即跳转目标）；**连按数字在 600ms 窗口内累加成多位序号**（`3→33`，标签多时 `12` 直达第 12 个，窗口内的 `0` 也是一位：`10`、`20`），编号不存在则**取消高亮**（显示与操作一致）；`x` 删除高亮标签（无高亮不动数据）、`X` 清空全部；`Enter` 高亮标签时无操作（只在 Add 上打开输入）——单删入口是 `x`、全清是 `X`，绝不复用 Enter/d
 - `J/K` 切 section（同一任务，放行命令层；H/L 在面板内消费无动作）；其余未知键（含 `d`）一律消费，不落到命令层触发全局删除
 
-**tags-select 标签删除（数字直达 + x，唯一入口）**：标签 chip 带 1 基编号前缀（即跳转目标）；按 `1-9` 跳到第 N 个标签（nav 高亮，连按数字 600ms 内累加成多位序号，编号不存在则取消高亮）→ `x` 删除该标签（无高亮时清空全部）；`Enter` 高亮标签时无操作（只在 Add 上打开输入）。删除后留在 tags-select，编号自动重排。其余 section 的 `d` 一律消费，不落到命令层触发全局删除。
+**tags-select 标签删除（数字直达 + x，唯一入口）**：标签 chip 带 1 基编号前缀（即跳转目标）；按 `1-9` 跳到第 N 个标签（nav 高亮，连按数字 600ms 内累加成多位序号，编号不存在则取消高亮）→ `x` 删除该标签（无高亮时只提示，清空全部用 `X`）；`Enter` 高亮标签时无操作（只在 Add 上打开输入）。删除后留在 tags-select，编号自动重排。其余 section 的 `d` 一律消费，不落到命令层触发全局删除。
 
 **Rules:**
 1. select → Enter → edit（打开输入框）
@@ -46,13 +46,17 @@ Esc 关闭配置（edit 态先取消回 select，再 Esc 关闭）
 4. select → J/K → 切换到另一个类型的 select（j/k 只导航高亮、Enter 才选中生效，绝不切任务）
 5. 操作完成后不改配置类型——加完标签留在 tags-select，选完优先级留在 priority-select
 
+**标题编辑**：`o`/`O` 新建（不吃计数）→ 输入后 `Enter`/`Esc` 都保留（vim 的 o 是插入一行），标题留空退出则撤回这次新建（连同撤销记录）；`Enter` 给已有任务改名 → `Enter` 保存、`Esc` 放弃修改回到原标题（与配置输入框 Esc 取消一致）。
+
+**完成重复任务**：带 repeat 的未完成任务按 `Space` = 完成这一次——日程排到当前这次之后的下一次出现、任务保持未完成（状态栏提示下次日期，`u` 可撤销）；普通任务照常切换完成。`:schedule every monday` 与 `ed/ew/em/ey` 同一模型（具体起始日期 + repeat）。
+
 **内容导航模式（command 下 `i` 进入）**：hjkl/w/b/e/0/$/gg/G 移动，x/X/d+cw/cc/c$/yy/yw/y$/p/P/r/~ /J/u 编辑；**未绑定键一律消费并保持当前状态，绝不退回 normal**（修饰键本身放行浏览器默认行为）。
 - **可视模式三态**（锚点=按下时光标，移动键扩展选区，半透明绿底覆盖层实时高亮）：`v` 字符可视（连续字符区间）、`V` 行可视（整行）、`Ctrl+V` 块可视（矩形）；统一操作——`x`/`d` 删除选区（内容入内部缓冲+系统剪贴板）、`y` 只复制、`c` 删除后进入插入、**`p`/`P` 用粘贴内容替换选区**（系统剪贴板优先、回退内部 yank，空文本=仅删除）、`Esc` 只退出可视模式；未绑定键先退出可视再按普通键处理；切换任务/退出导航自动清理选区。
 - **p/P 粘贴**：系统剪贴板优先（外部复制内容，经主进程 `clipboard` IPC，无权限问题）；无系统剪贴板/读取失败/为空时回退内部 yank 缓冲。yank（yy/yw/y$/块复制/块删除）反向写回系统剪贴板（unnamedplus 语义）。系统文本按字符式粘贴：多行在当前光标处切行插入，p 光标落粘贴末尾、P 落开头。
 
 **日历视图（g c 进入，默认 month 粒度）**：
 - **月网格只渲染当月实际天数**（1 号对齐其星期列，上/下月日期不占格）；week 视图为 7 列日计划表，不渲染月网格
-- **网格二维移动（vim 语义）**：`h/l` = 左右 ±1 天、`j/k` = 上下 ±7 天；month 移出当月时显示月份翻到目标所在月；week 视图 `j/k` 翻周、`h/l` 周内左右（跨周自动翻周）；day 视图 h/l ±1 天、j/k ±7 天
+- **网格二维移动（vim 语义）**：`h/l` = 左右 ±1 天、`j/k` = 上下 ±7 天；month 移出当月时显示月份翻到目标所在月；week 视图 `j/k` 翻周、`h/l` 周内左右（跨周自动翻周）；day 视图 `h/l` ±1 天、`j/k` 选当天任务；网格内 Enter 打开的当日详情子视图只用 `j/k` 选任务（h/l 不动），底栏提示随之切换
 - **数字跳日期**（类似 tags 数字直达）：month `1-31` 连按 600ms 内累加成多位序号 → 当月第 N 天；week `1-7` → 活跃周第 N 个星期列（1=周日）；编号无效 → 取消日焦点（显示与操作一致）
 - **week 视图 = 7 列日计划表**：只显示活跃周 7 天（周日~周六），每天一列竖排任务（列头=星期几+日期，**跨月周各标自己月份**：8/30、31、9/1…）；j/k 翻周、h/l 周内左右（跨周自动翻周）、`1-7` 数字直达星期列；头部正中范围标签展示该周范围，翻周跨月时随之更新
 - **网格任务格内联标记**：优先级 `!!!`/`!!`/`!`（ANSI 色，与列表一致）+ 日程时刻 `◷10:00`（从日程数据提取，过期日程也显示）；**仅 jkhl/数字移动选中时**高亮日格滚入视口——翻页只改显示，选中与视口都不动
@@ -79,7 +83,7 @@ Esc 关闭配置（edit 态先取消回 select，再 Esc 关闭）
 | 旗标（`f` 切换） | `⚑` | 琥珀 `--flag`，**置于标题行尾**（优先级 → 标题 → ⚑） |
 | 标签 | `#tag` chip | 绿 `--tag`，**内容区下方 meta 行**常驻显示（与日程同行） |
 | 日程 | `◷`（时钟符号，配置面板图标）+ 日期文本 | 灰 `--schedule`，**内容区下方 meta 行**常驻显示（标签同行） |
-| 已完成 | 无符号，**样式区分**：标题删除线 + 行变暗 | 灰 `--text-dim` / 透明度 |
+| 完成状态 | 行首固定列 `○`（未完成）/ `✓`（已完成）；已完成另加标题删除线 + 行变暗 | `○` 灰 / `✓` 绿；行 `--text-dim` / 透明度 |
 | 进度条 | `▰▱` ASCII 块 | 磷光绿 |
 | 选中行 | `›` 标记 + 行号高亮 | `--accent` |
 | 可视块选区（Ctrl+V 内容编辑） | 无文字符号，**半透明磷光绿底 + 1px 绿描边**覆盖层 | `--accent-soft` 底 / `--accent-dim` 描边 |
@@ -96,7 +100,7 @@ Esc 关闭配置（edit 态先取消回 select，再 Esc 关闭）
 
 ### Prerequisites
 
-- **Node.js >= 20** (tested on v22, v24). Use a version manager — **never** install Node via Homebrew (icu4c linking breaks on upgrade).
+- **Node.js >= 20** (tested on v22, v24；Node 26 下 electron@29 的安装脚本解压会静默失败，启动报 `Electron failed to install correctly`). Use a version manager — **never** install Node via Homebrew (icu4c linking breaks on upgrade).
   ```bash
   # Recommended: fnm (Fast Node Manager)
   curl -fsSL https://fnm.vercel.app/install | bash
@@ -208,7 +212,7 @@ This application embodies **programmer values**: rigorous, concise, efficient. T
 - **Immediate feedback (vim-instant)**: cursor movement, navigation, and scrolling are instant with zero animation; all other feedback transitions ≤ 150ms (prefer ≤ 100ms); no decorative delays, ever — vim responds in the same frame you press a key, this app must too
 - **Progressive disclosure**: Common options visible; advanced behind input/custom
 - **4.5:1 contrast ratio** minimum for all text
-- **Clear action**: 配置面板内 `x` 直接清除当前项（tags 高亮标签时删该标签，`1-9` 数字直达高亮）；面板内 `cc` 只收起面板（与 normal 模式 `cc` 组成开关），**开/清键位绝不复用**。Never use numeric keys for destructive actions.
+- **Clear action**: 配置面板内 `x` 直接清除当前项（tags 只删高亮标签，`1-9` 数字直达高亮；全清用 `X`）；面板内 `cc` 只收起面板（与 normal 模式 `cc` 组成开关），**开/清键位绝不复用**。Never use numeric keys for destructive actions.
 
 **Visual Design (CRITICAL)**:
 - **Premium, minimal, unified** — every element must feel like part of one cohesive design system. No "stuck on" looking panels.
@@ -248,6 +252,8 @@ composables/
 **Imports:** `import { store } from '../domain/state/store'` for domain access. `import { useTaskState } from '../composables/use-task-state'` for Vue components.
 
 **持久化（桌面应用原则：数据与配置一律落盘）**: 任务数据 `tasks.json` 与偏好 `prefs.json`（主题等）都经 IPC 落盘到 `<root>/data/`；dev 环境根目录为 `~/.vido-dev`、生产为 `~/.vido`（环境隔离，唯一来源 `src/main/paths.ts`）。渲染进程不得直接用 localStorage 存偏好——旧版 `vido.prefs.v1` 值在首次启动时自动迁移到磁盘。
+
+**安全边界（由测试守住：`src/main/__tests__/ipc-allowlist.test.ts`、`ipc-guard.test.ts`、`file-operations.test.ts`、`markdown.test.ts`）**：渲染进程只能经 preload 白名单通道读写 `tasks.json` / `prefs.json` 两个固定文件；主进程特权 IPC 都校验发送者是主窗口顶层帧上的应用页面；主窗口禁止导航离开应用；任务内容 Markdown 输出走允许列表净化（不加载图片、只保留 http/https/mailto 链接）；CSP 不允许内联脚本。新增 IPC 通道必须同时加入 preload 白名单并做发送者校验。
 
 ## Testing System
 

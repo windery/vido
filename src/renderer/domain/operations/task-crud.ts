@@ -30,6 +30,12 @@ export function deleteSelected(list: TaskList): TaskList {
   const items = [...list.items] as Task[];
   const idx = items.findIndex((t) => t.selected);
   if (idx < 0) return list;
+  // 删除父任务：它的子任务升为顶级，而不是被上方无关的任务「收养」
+  if (items[idx].indent === 0) {
+    for (let i = idx + 1; i < items.length && items[i].indent > 0; i++) {
+      items[i] = { ...items[i], indent: 0 } as Task;
+    }
+  }
   items.splice(idx, 1);
   if (items.length > 0) {
     const newIdx = Math.min(idx, items.length - 1);
@@ -80,20 +86,33 @@ export function startTitleEditing(list: TaskList): TaskList {
   return new TaskList(items);
 }
 
-export function sortTasks(list: TaskList, type: string): TaskList {
-  const items = [...list.items] as Task[];
+/** 优先级排序权重：未设置最低（默认空，手动设置后才有优先级） */
+const PRIORITY_RANK: Record<string, number> = { [TaskPriority.HIGH]: 3, [TaskPriority.MEDIUM]: 2, [TaskPriority.LOW]: 1 };
+
+function sortComparator(type: string): (a: Task, b: Task) => number {
   switch (type) {
-    case 'title': items.sort((a, b) => a.title.localeCompare(b.title)); break;
-    case 'priority': {
-      const order: Record<string, number> = { [TaskPriority.HIGH]: 3, [TaskPriority.MEDIUM]: 2, [TaskPriority.LOW]: 1 };
-      items.sort((a, b) => (order[b.priority || TaskPriority.MEDIUM] || 2) - (order[a.priority || TaskPriority.MEDIUM] || 2));
-      break;
-    }
-    case 'created': items.sort((a, b) => a.id - b.id); break;
-    case 'updated': items.sort((a, b) => (b.updatedAt || b.id) - (a.updatedAt || a.id)); break;
-    case 'completed': items.sort((a, b) => (a.completed === b.completed ? 0 : a.completed ? 1 : -1)); break;
+    case 'title': return (a, b) => a.title.localeCompare(b.title);
+    case 'priority': return (a, b) => (PRIORITY_RANK[b.priority ?? ''] ?? 0) - (PRIORITY_RANK[a.priority ?? ''] ?? 0);
+    case 'created': return (a, b) => a.id - b.id;
+    case 'updated': return (a, b) => (b.updatedAt || b.id) - (a.updatedAt || a.id);
+    case 'completed': return (a, b) => (a.completed === b.completed ? 0 : a.completed ? 1 : -1);
+    default: return () => 0;
   }
-  return new TaskList(items as Task[]);
+}
+
+/** 排序以「父任务 + 紧随其后的子任务」为一组整体移动，组内子任务按同一规则排序，
+ *  保证子任务永远跟在原父任务下面（平铺排序会让子任务脱离父任务或变成列表首行孤儿）。 */
+export function sortTasks(list: TaskList, type: string): TaskList {
+  const cmp = sortComparator(type);
+  const groups: Task[][] = [];
+  for (const t of list.items as Task[]) {
+    if (t.indent > 0 && groups.length > 0) groups[groups.length - 1].push(t);
+    else groups.push([t]);
+  }
+  const sorted = groups
+    .map(([head, ...children]) => [head, ...children.sort(cmp)])
+    .sort((a, b) => cmp(a[0], b[0]));
+  return new TaskList(sorted.flat());
 }
 
 export function copySelected(list: TaskList): { list: TaskList; clipboard: Task | null } {
@@ -103,7 +122,9 @@ export function copySelected(list: TaskList): { list: TaskList; clipboard: Task 
   return { list, clipboard: copy };
 }
 
-export function pasteTask(list: TaskList, clipboard: Task | null): { list: TaskList; task?: Task } {
+/** p 粘贴到选中任务之后、P（before）粘贴到之前。不拆散子任务分组：
+ *  选中的是父任务时 p 落在它整组子任务之后；选中的是子任务时粘贴结果也是同组子任务（indent 1）。 */
+export function pasteTask(list: TaskList, clipboard: Task | null, before = false): { list: TaskList; task?: Task } {
   if (!clipboard) return { list };
   const task = new Task(nextId());
   task.title = clipboard.title;
@@ -118,8 +139,17 @@ export function pasteTask(list: TaskList, clipboard: Task | null): { list: TaskL
 
   const items = list.items.map((t) => ({ ...t, selected: false, status: TaskState.VIEWING })) as Task[];
   const idx = list.items.findIndex((t) => t.selected);
-  if (idx >= 0) items.splice(idx + 1, 0, task);
-  else items.push(task);
+  if (idx < 0) {
+    items.push(task);
+  } else {
+    const sel = items[idx];
+    task.indent = sel.indent > 0 ? 1 : 0;
+    let at = before ? idx : idx + 1;
+    if (!before && sel.indent === 0) {
+      while (at < items.length && items[at].indent > 0) at++; // 跳过父任务的整组子任务
+    }
+    items.splice(at, 0, task);
+  }
 
   return { list: new TaskList(items as Task[]), task };
 }
@@ -156,7 +186,8 @@ export function moveCursorUp(list: TaskList): TaskList {
   if (line <= 0) return list;
   const content = task.content || '';
   const lines = content.split('\n');
-  const col = Math.min(task.cursorColumn || 0, (lines[line - 1] || '').length);
+  const target = lines[line - 1] || '';
+  const col = snapToCharStart(target, Math.min(task.cursorColumn || 0, target.length)); // 不落在 emoji 中间
   return updateCursor(list, task.id, line - 1, col);
 }
 
@@ -167,21 +198,35 @@ export function moveCursorDown(list: TaskList): TaskList {
   const lines = content.split('\n');
   const line = task.cursorLine || 0;
   if (line >= lines.length - 1) return list;
-  const col = Math.min(task.cursorColumn || 0, (lines[line + 1] || '').length);
+  const target = lines[line + 1] || '';
+  const col = snapToCharStart(target, Math.min(task.cursorColumn || 0, target.length)); // 不落在 emoji 中间
   return updateCursor(list, task.id, line + 1, col);
+}
+
+// ---- 字符边界（UTF-16 代理对：emoji、扩展区汉字占 2 个单元，光标/删除绝不落在中间） ----
+const isHighSurrogate = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
+const isLowSurrogate = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff;
+/** i 处字符占几个 UTF-16 单元 */
+export function charLen(text: string, i: number): number {
+  return isHighSurrogate(text.charCodeAt(i)) && isLowSurrogate(text.charCodeAt(i + 1)) ? 2 : 1;
+}
+/** i 之前那个字符的起点 */
+export function prevCharStart(text: string, i: number): number {
+  return i >= 2 && isLowSurrogate(text.charCodeAt(i - 1)) && isHighSurrogate(text.charCodeAt(i - 2)) ? i - 2 : i - 1;
+}
+/** 落在代理对中间的列归一到该字符起点 */
+export function snapToCharStart(text: string, i: number): number {
+  return i > 0 && i < text.length && isLowSurrogate(text.charCodeAt(i)) && isHighSurrogate(text.charCodeAt(i - 1)) ? i - 1 : i;
 }
 
 export function moveCursorLeft(list: TaskList): TaskList {
   const task = list.selected;
   if (!task || task.status !== TaskState.CONTENT_NAVIGATION) return list;
   const line = task.cursorLine || 0;
-  const col = task.cursorColumn || 0;
-  if (col > 0) return updateCursor(list, task.id, line, col - 1);
-  if (line > 0) {
-    const content = task.content || '';
-    const lines = content.split('\n');
-    return updateCursor(list, task.id, line - 1, lines[line - 1]?.length || 0);
-  }
+  const lines = (task.content || '').split('\n');
+  const col = snapToCharStart(lines[line] || '', task.cursorColumn || 0);
+  if (col > 0) return updateCursor(list, task.id, line, prevCharStart(lines[line] || '', col));
+  if (line > 0) return updateCursor(list, task.id, line - 1, lines[line - 1]?.length || 0);
   return list;
 }
 
@@ -191,9 +236,9 @@ export function moveCursorRight(list: TaskList): TaskList {
   const content = task.content || '';
   const lines = content.split('\n');
   const line = task.cursorLine || 0;
-  const col = task.cursorColumn || 0;
-  const lineLen = lines[line]?.length || 0;
-  if (col < lineLen) return updateCursor(list, task.id, line, col + 1);
+  const text = lines[line] || '';
+  const col = snapToCharStart(text, task.cursorColumn || 0);
+  if (col < text.length) return updateCursor(list, task.id, line, col + charLen(text, col));
   if (line < lines.length - 1) return updateCursor(list, task.id, line + 1, 0);
   return list;
 }
@@ -213,84 +258,110 @@ export function moveCursorToLineEnd(list: TaskList): TaskList {
   return updateCursor(list, task.id, task.cursorLine || 0, lineLen);
 }
 
-const isWordChar = (c: string): boolean => c !== '' && !/\s/.test(c);
+/**
+ * vim 词字符类：同类连续字符组成一个词（vim 'iskeyword' 语义）。
+ * 0 空白 · 1 ASCII/其他标点符号 · 2 字母数字下划线 · 3 全角/中文标点 · 4 汉字 · 5 假名 · 6 谚文。
+ * 所以 foo.bar(baz) 是 5 个词，「中文句子，下一句」是 3 个词（标点自成一词）。
+ */
+export function charClass(c: string | undefined): number {
+  if (!c || /\s/.test(c)) return 0;
+  if (/[\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/.test(c)) return 3;
+  if (/\p{Script=Han}/u.test(c)) return 4;
+  if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(c)) return 5;
+  if (/\p{Script=Hangul}/u.test(c)) return 6;
+  if (/[\p{L}\p{N}_]/u.test(c)) return 2;
+  return 1;
+}
 
-/** vim w：跳到下一个词首（空白为分隔） */
+type Pos = { line: number; col: number };
+
+/** i 处整个字符（代理对算一个）的词字符类 */
+function classAt(text: string, i: number): number {
+  return charClass(text.slice(i, i + charLen(text, i)));
+}
+
+/** vim w 目标：下一个词首（可跨行；空行算一个词）；没有则 null */
+export function wordForwardPos(lines: string[], line: number, col: number): Pos | null {
+  const text = lines[line] || '';
+  let i = snapToCharStart(text, col);
+  if (i < text.length) {
+    const cls = classAt(text, i);
+    if (cls !== 0) while (i < text.length && classAt(text, i) === cls) i += charLen(text, i);
+    while (i < text.length && classAt(text, i) === 0) i += charLen(text, i);
+    if (i < text.length) return { line, col: i };
+  }
+  for (let l = line + 1; l < lines.length; l++) {
+    const t = lines[l] || '';
+    if (t === '') return { line: l, col: 0 };
+    let j = 0;
+    while (j < t.length && classAt(t, j) === 0) j += charLen(t, j);
+    if (j < t.length) return { line: l, col: j };
+  }
+  return null;
+}
+
+/** vim b 目标：当前/上一个词首（可跨行；空行算一个词）；没有则 null */
+export function wordBackwardPos(lines: string[], line: number, col: number): Pos | null {
+  let l = line;
+  let text = lines[l] || '';
+  let i = prevCharStart(text, snapToCharStart(text, Math.min(col, text.length)));
+  for (;;) {
+    while (i >= 0 && classAt(text, i) === 0) i = prevCharStart(text, i);
+    if (i >= 0) {
+      const cls = classAt(text, i);
+      while (i > 0 && classAt(text, prevCharStart(text, i)) === cls) i = prevCharStart(text, i);
+      return { line: l, col: i };
+    }
+    if (l === 0) return null;
+    l--;
+    text = lines[l] || '';
+    if (text === '') return { line: l, col: 0 };
+    i = prevCharStart(text, text.length);
+  }
+}
+
+/** vim e 目标：当前/下一个词的最后一个字符的起点（至少前进一个字符，可跨行）；没有则 null */
+export function wordEndPos(lines: string[], line: number, col: number): Pos | null {
+  let l = line;
+  let text = lines[l] || '';
+  const c = snapToCharStart(text, col);
+  let i = c < text.length ? c + charLen(text, c) : c + 1;
+  while (l < lines.length) {
+    while (i < text.length && classAt(text, i) === 0) i += charLen(text, i);
+    if (i < text.length) {
+      const cls = classAt(text, i);
+      for (let next = i + charLen(text, i); next < text.length && classAt(text, next) === cls; next += charLen(text, next)) i = next;
+      return { line: l, col: i };
+    }
+    l++;
+    text = lines[l] || '';
+    i = 0;
+  }
+  return null;
+}
+
+/** vim w：跳到下一个词首 */
 export function moveCursorWordForward(list: TaskList): TaskList {
   const task = list.selected;
   if (!task || task.status !== TaskState.CONTENT_NAVIGATION) return list;
-  const content = task.content || '';
-  const lines = content.split('\n');
-  let line = task.cursorLine || 0;
-  let col = task.cursorColumn || 0;
-
-  while (line < lines.length) {
-    const text = lines[line] || '';
-    // 跳过当前词
-    let i = col;
-    while (i < text.length && isWordChar(text[i])) i++;
-    // 跳过空白
-    while (i < text.length && /\s/.test(text[i])) i++;
-    if (i < text.length) return updateCursor(list, task.id, line, i);
-    line++;
-    col = 0;
-  }
-  return list;
+  const pos = wordForwardPos((task.content || '').split('\n'), task.cursorLine || 0, task.cursorColumn || 0);
+  return pos ? updateCursor(list, task.id, pos.line, pos.col) : list;
 }
 
-/** vim b：跳到上一个词首（空白为分隔） */
+/** vim b：跳到上一个词首 */
 export function moveCursorWordBackward(list: TaskList): TaskList {
   const task = list.selected;
   if (!task || task.status !== TaskState.CONTENT_NAVIGATION) return list;
-  const content = task.content || '';
-  const lines = content.split('\n');
-  let line = task.cursorLine || 0;
-  let col = task.cursorColumn || 0;
-
-  while (line >= 0) {
-    const text = lines[line] || '';
-    let i = Math.min(col, text.length) - 1;
-    // 跳过空白
-    while (i >= 0 && /\s/.test(text[i])) i--;
-    if (i < 0) {
-      if (line === 0) return list;
-      line--;
-      col = (lines[line] || '').length;
-      continue;
-    }
-    // 回退到词首
-    while (i > 0 && isWordChar(text[i - 1])) i--;
-    return updateCursor(list, task.id, line, i);
-  }
-  return list;
+  const pos = wordBackwardPos((task.content || '').split('\n'), task.cursorLine || 0, task.cursorColumn || 0);
+  return pos ? updateCursor(list, task.id, pos.line, pos.col) : list;
 }
 
-/** vim e：跳到当前词（或下一个词）的词尾 */
+/** vim e：跳到当前词（已在词尾则下一个词）的最后一个字符 */
 export function moveCursorWordEnd(list: TaskList): TaskList {
   const task = list.selected;
   if (!task || task.status !== TaskState.CONTENT_NAVIGATION) return list;
-  const content = task.content || '';
-  const lines = content.split('\n');
-  let line = task.cursorLine || 0;
-  let col = task.cursorColumn || 0;
-
-  while (line < lines.length) {
-    const text = lines[line] || '';
-    let i = col;
-    // 若处于空白，跳到当前行下一个词首
-    while (i < text.length && /\s/.test(text[i])) i++;
-    if (i < text.length) {
-      // 走到词尾后一字符，光标停在该位置
-      let j = i;
-      while (j < text.length && isWordChar(text[j])) j++;
-      return updateCursor(list, task.id, line, j);
-    }
-    // 当前行无词，跳到下一行开头
-    if (line >= lines.length - 1) break;
-    line++;
-    col = 0;
-  }
-  return list;
+  const pos = wordEndPos((task.content || '').split('\n'), task.cursorLine || 0, task.cursorColumn || 0);
+  return pos ? updateCursor(list, task.id, pos.line, pos.col) : list;
 }
 
 export function moveCursorToFirstLine(list: TaskList): TaskList {
@@ -318,7 +389,13 @@ function linesOf(task: Task): string[] {
   return (task.content || '').split('\n');
 }
 function setLines(list: TaskList, task: Task, lines: string[]): TaskList {
-  return updateProperty(list, task.id, 'content', lines.join('\n'));
+  return updateProperty(list, task.id, 'content', dropLoneSurrogates(lines.join('\n')));
+}
+
+/** 兜底：去掉孤立的代理项（半个 emoji），保证存盘的内容永远是合法文本。
+ *  正常路径都按字符边界操作，这里只防漏网之鱼；新增内容编辑入口必须经 setLines 或本函数。 */
+export function dropLoneSurrogates(s: string): string {
+  return s.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '');
 }
 
 /** vim x：删光标处字符；行尾则连接下一行（删换行符） */
@@ -326,10 +403,11 @@ export function deleteCharAtCursor(list: TaskList): TaskList {
   const task = list.selected;
   if (!task || task.status !== TaskState.CONTENT_NAVIGATION) return list;
   const lines = linesOf(task);
-  const line = task.cursorLine || 0, col = task.cursorColumn || 0;
+  const line = task.cursorLine || 0;
   const text = lines[line] || '';
+  const col = snapToCharStart(text, task.cursorColumn || 0);
   if (col < text.length) {
-    lines[line] = text.slice(0, col) + text.slice(col + 1);
+    lines[line] = text.slice(0, col) + text.slice(col + charLen(text, col));
     return updateCursor(setLines(list, task, lines), task.id, line, col);
   }
   if (line < lines.length - 1) {
@@ -345,11 +423,13 @@ export function deleteCharBeforeCursor(list: TaskList): TaskList {
   const task = list.selected;
   if (!task || task.status !== TaskState.CONTENT_NAVIGATION) return list;
   const lines = linesOf(task);
-  const line = task.cursorLine || 0, col = task.cursorColumn || 0;
+  const line = task.cursorLine || 0;
   const text = lines[line] || '';
+  const col = snapToCharStart(text, task.cursorColumn || 0);
   if (col > 0) {
-    lines[line] = text.slice(0, col - 1) + text.slice(col);
-    return updateCursor(setLines(list, task, lines), task.id, line, col - 1);
+    const start = prevCharStart(text, col);
+    lines[line] = text.slice(0, start) + text.slice(col);
+    return updateCursor(setLines(list, task, lines), task.id, line, start);
   }
   if (line > 0) {
     const prev = lines[line - 1] || '';
@@ -360,24 +440,29 @@ export function deleteCharBeforeCursor(list: TaskList): TaskList {
   return list;
 }
 
-// ---- 词定位辅助（行内） ----
+// ---- 词定位辅助（行内，供 d/c/y + motion；返回列下标，end 为不含） ----
+/** dw/yw 终点：下一个词首；本行没有下一个词则到行尾 */
 function nextWordStartInLine(text: string, col: number): number {
-  let i = col;
-  while (i < text.length && isWordChar(text[i])) i++;
-  while (i < text.length && /\s/.test(text[i])) i++;
-  return i;
+  const pos = wordForwardPos([text], 0, col);
+  return pos ? pos.col : text.length;
 }
+/** de/ye 终点（不含）：e 目标字符的下一格；本行没有则到行尾 */
 function wordEndInLine(text: string, col: number): number {
+  const pos = wordEndPos([text], 0, col);
+  return pos ? pos.col + charLen(text, pos.col) : text.length;
+}
+/** cw 终点（不含）：光标在词内时只到当前词尾（vim 特例：cw 不吃词后空白）；在空白上同 dw */
+function changeWordEndInLine(text: string, col: number): number {
+  const cls = classAt(text, col);
+  if (cls === 0) return nextWordStartInLine(text, col);
   let i = col;
-  while (i < text.length && /\s/.test(text[i])) i++;
-  while (i < text.length && isWordChar(text[i])) i++;
+  while (i < text.length && classAt(text, i) === cls) i += charLen(text, i);
   return i;
 }
+/** db/yb 起点：当前/上一个词首；本行没有则行首 */
 function wordStartInLine(text: string, col: number): number {
-  let i = col;
-  while (i > 0 && !isWordChar(text[i - 1])) i--;
-  while (i > 0 && isWordChar(text[i - 1])) i--;
-  return i;
+  const pos = wordBackwardPos([text], 0, col);
+  return pos ? pos.col : 0;
 }
 
 /** vim dw：删到下一个词首（行内无目标则删到行尾） */
@@ -403,6 +488,21 @@ export function deleteWordEnd(list: TaskList): TaskList {
   const line = task.cursorLine || 0, col = task.cursorColumn || 0;
   const text = lines[line] || '';
   const end = wordEndInLine(text, col);
+  if (end > col) {
+    lines[line] = text.slice(0, col) + text.slice(end);
+    return updateCursor(setLines(list, task, lines), task.id, line, col);
+  }
+  return list;
+}
+
+/** vim cw 的删除部分：词内只删到当前词尾（不含词后空白），随后由调用方进入插入 */
+export function deleteChangeWord(list: TaskList): TaskList {
+  const task = list.selected;
+  if (!task || task.status !== TaskState.CONTENT_NAVIGATION) return list;
+  const lines = linesOf(task);
+  const line = task.cursorLine || 0, col = task.cursorColumn || 0;
+  const text = lines[line] || '';
+  const end = changeWordEndInLine(text, col);
   if (end > col) {
     lines[line] = text.slice(0, col) + text.slice(end);
     return updateCursor(setLines(list, task, lines), task.id, line, col);
@@ -459,8 +559,9 @@ export function deleteToFirstLine(list: TaskList): TaskList {
   if (!task || task.status !== TaskState.CONTENT_NAVIGATION) return list;
   const lines = linesOf(task);
   const line = task.cursorLine || 0;
-  if (line <= 0) return list;
-  lines.splice(0, line);
+  // vim dgg 是按行操作：首行到光标行（含光标行）全部删除
+  lines.splice(0, line + 1);
+  if (lines.length === 0) lines.push('');
   return updateCursor(setLines(list, task, lines), task.id, 0, 0);
 }
 
@@ -495,11 +596,12 @@ export function replaceCharAtCursor(list: TaskList, char: string): TaskList {
   const task = list.selected;
   if (!task || task.status !== TaskState.CONTENT_NAVIGATION) return list;
   const lines = linesOf(task);
-  const line = task.cursorLine || 0, col = task.cursorColumn || 0;
+  const line = task.cursorLine || 0;
   const text = lines[line] || '';
+  const col = snapToCharStart(text, task.cursorColumn || 0);
   if (col >= text.length || !char) return list;
-  lines[line] = text.slice(0, col) + char + text.slice(col + 1);
-  return updateCursor(setLines(list, task, lines), task.id, line, col + 1);
+  lines[line] = text.slice(0, col) + char + text.slice(col + charLen(text, col));
+  return updateCursor(setLines(list, task, lines), task.id, line, col + char.length);
 }
 
 /** vim ~：切换光标字符大小写，光标右移 */
@@ -507,27 +609,36 @@ export function swapCaseAtCursor(list: TaskList): TaskList {
   const task = list.selected;
   if (!task || task.status !== TaskState.CONTENT_NAVIGATION) return list;
   const lines = linesOf(task);
-  const line = task.cursorLine || 0, col = task.cursorColumn || 0;
+  const line = task.cursorLine || 0;
   const text = lines[line] || '';
-  const ch = text[col];
+  const col = snapToCharStart(text, task.cursorColumn || 0);
+  const ch = text.slice(col, col + charLen(text, col));
   if (!ch) return list;
   const swapped = ch === ch.toUpperCase() ? ch.toLowerCase() : ch.toUpperCase();
-  lines[line] = text.slice(0, col) + swapped + text.slice(col + 1);
-  const newCol = col + 1 <= (lines[line] || '').length ? col + 1 : col;
+  lines[line] = text.slice(0, col) + swapped + text.slice(col + ch.length);
+  const newCol = col + swapped.length <= (lines[line] || '').length ? col + swapped.length : col;
   return updateCursor(setLines(list, task, lines), task.id, line, newCol);
 }
 
-/** 复制辅助：返回光标处要复制的文本（line=整行 / word=当前词 / toEnd=到行尾） */
-export function copyTextAtCursor(list: TaskList, kind: 'line' | 'word' | 'toEnd'): string {
+export type CopyKind = 'line' | 'word' | 'wordBack' | 'wordEnd' | 'toEnd' | 'toStart' | 'toFirstLine' | 'toLastLine';
+
+/** y + motion 复制范围与 d + motion 一致：yy 整行 / yw 到下一词首 / yb 到词首 / ye 到词尾 / y$ / y0 / ygg / yG（后两者按行） */
+export function copyTextAtCursor(list: TaskList, kind: CopyKind): string {
   const task = list.selected;
   if (!task) return '';
   const lines = linesOf(task);
   const line = task.cursorLine || 0, col = task.cursorColumn || 0;
   const text = lines[line] || '';
-  if (kind === 'line') return text;
-  if (kind === 'toEnd') return text.slice(col);
-  const end = wordEndInLine(text, col);
-  return text.slice(col, end);
+  switch (kind) {
+    case 'line': return text;
+    case 'toEnd': return text.slice(col);
+    case 'toStart': return text.slice(0, col);
+    case 'word': return text.slice(col, nextWordStartInLine(text, col));
+    case 'wordEnd': return text.slice(col, wordEndInLine(text, col));
+    case 'wordBack': return text.slice(wordStartInLine(text, col), col);
+    case 'toFirstLine': return lines.slice(0, line + 1).join('\n');
+    case 'toLastLine': return lines.slice(line).join('\n');
+  }
 }
 
 /** vim p / P：粘贴。isLine=整行模式（光标行下方/上方插入新行），否则光标后/前插入文本 */
@@ -590,6 +701,15 @@ export interface BlockSelection {
   endCol: number; // 含
 }
 
+/** 块选在某一行上的 [起, 止) 列：起点归一到字符起点、止点扩到字符末尾（不劈开代理对）。
+ *  复制、删除与 TaskContent 的高亮覆盖层共用这一处，显示与操作永远一致。 */
+export function blockRowRange(text: string, startCol: number, endCol: number): [number, number] {
+  const sc = snapToCharStart(text, Math.min(startCol, text.length));
+  let ec = Math.min(endCol + 1, text.length);
+  if (ec < text.length && snapToCharStart(text, ec) !== ec) ec++;
+  return [sc, Math.max(sc, ec)];
+}
+
 /** 可视块选区：锚点（Ctrl+V 按下时光标）与当前光标围成的矩形；行序/列序自动取 min/max */
 export function getBlockSelection(
   list: TaskList,
@@ -608,7 +728,8 @@ export function getBlockSelection(
   const parts: string[] = [];
   for (let i = startLine; i <= endLine; i++) {
     const t = lines[i] ?? '';
-    parts.push(t.slice(startCol, Math.min(endCol + 1, t.length)));
+    const [sc, ec] = blockRowRange(t, startCol, endCol);
+    parts.push(t.slice(sc, ec));
   }
   return { text: parts.join('\n'), startLine, endLine, startCol, endCol };
 }
@@ -622,7 +743,8 @@ export function deleteBlock(list: TaskList, anchorLine: number, anchorCol: numbe
   for (let i = sel.startLine; i <= sel.endLine && i < lines.length; i++) {
     const t = lines[i] ?? '';
     if (sel.startCol < t.length) {
-      lines[i] = t.slice(0, sel.startCol) + t.slice(Math.min(sel.endCol + 1, t.length));
+      const [sc, ec] = blockRowRange(t, sel.startCol, sel.endCol);
+      lines[i] = t.slice(0, sc) + t.slice(ec);
     }
   }
   return updateCursor(setLines(list, task, lines), task.id, sel.startLine, sel.startCol);
@@ -678,8 +800,10 @@ export function getCharSelection(
   const anchorOff = Math.min(lineOffsets[anchorLine] + anchorCol, content.length);
   const curLine = task.cursorLine || 0;
   const curOff = Math.min(lineOffsets[curLine] + (task.cursorColumn || 0), content.length);
-  const startOff = Math.min(anchorOff, curOff);
-  const endOff = Math.max(anchorOff, curOff);
+  // 端点归一到字符起点：选区边界绝不落在代理对中间
+  const snapOff = (off: number): number => snapToCharStart(content, off);
+  const startOff = snapOff(Math.min(anchorOff, curOff));
+  const endOff = snapOff(Math.max(anchorOff, curOff));
   const toLineCol = (off: number): { line: number; col: number } => {
     for (let i = 1; i < lineOffsets.length; i++) {
       if (off < lineOffsets[i]) return { line: i - 1, col: off - lineOffsets[i - 1] };
@@ -705,7 +829,7 @@ export function deleteCharSelection(list: TaskList, anchorLine: number, anchorCo
   const task = list.selected;
   if (!sel || !task) return list;
   const content = task.content || '';
-  const newContent = content.slice(0, sel.startOff) + content.slice(sel.endOff);
+  const newContent = dropLoneSurrogates(content.slice(0, sel.startOff) + content.slice(sel.endOff));
   return updateCursor(updateProperty(list, task.id, 'content', newContent), task.id, sel.startLine, sel.startCol);
 }
 

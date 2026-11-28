@@ -22,7 +22,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { computed } from 'vue';
+import { useNow } from '../composables/use-now';
 import { t } from '../i18n';
 
 const PROGRESS_BLOCKS = 10;
@@ -34,8 +35,7 @@ interface Props {
 
 const props = defineProps<Props>();
 
-const now = ref(new Date());
-let timeInterval: ReturnType<typeof setInterval> | null = null;
+const now = useNow();
 
 const currentTime = computed(() => {
     return now.value.toLocaleString('en-US', {
@@ -56,19 +56,6 @@ const blockStates = computed(() => {
 });
 
 const progressLabel = computed(() => `${props.completedTasksCount}/${props.filteredTasksCount} done`);
-
-onMounted(() => {
-    const update = () => { now.value = new Date(); };
-    update();
-    timeInterval = setInterval(update, 60000);
-});
-
-onUnmounted(() => {
-    if (timeInterval !== null) {
-        clearInterval(timeInterval);
-        timeInterval = null;
-    }
-});
 </script>
 
 <style scoped>
@@ -175,7 +162,9 @@ onUnmounted(() => {
 }
 
 .progress-blocks {
-    letter-spacing: 1px;
+    /* ▰▱ 在等宽字体里靠回退字体绘制，12px 下只剩细条看不清，单独放大 */
+    font-size: 16px;
+    letter-spacing: 0;
     white-space: nowrap;
 }
 
@@ -185,7 +174,6 @@ onUnmounted(() => {
 
 .progress-blocks .off {
     color: var(--ln);
-    opacity: 0.65;
 }
 
 </style>

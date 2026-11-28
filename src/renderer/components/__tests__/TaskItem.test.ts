@@ -20,6 +20,20 @@ function mountItem(task: Task, extra: Record<string, unknown> = {}) {
   });
 }
 
+describe('TaskItem meta 行日程', () => {
+  it('日程以 ◷ 开头；过期未完成标 expired，已完成的不再标红/挂 expired', () => {
+    const past = createSpecificDateSchedule('2020-01-01');
+    const open = mountItem(makeTask({ schedule: past }));
+    expect(open.find('.meta-schedule').text()).toMatch(/^◷/);
+    expect(open.find('.expired-indicator').exists()).toBe(true);
+    expect(open.find('.meta-schedule').classes()).toContain('sch-overdue');
+
+    const done = mountItem(makeTask({ schedule: past, completed: true }));
+    expect(done.find('.expired-indicator').exists()).toBe(false);
+    expect(done.find('.meta-schedule').classes()).not.toContain('sch-overdue');
+  });
+});
+
 describe('TaskItem 信息符号渲染', () => {
   it('行首渲染完成状态圈：未完成 ○ / 已完成 ✓', () => {
     const undone = mountItem(makeTask({ completed: false }));
@@ -83,7 +97,16 @@ describe('TaskItem 配置面板标题条', () => {
     expect(header.find('.config-header-icon').text()).toBe('◷');
     expect(header.find('.config-header-icon').classes()).toContain('cfg-schedule');
     expect(header.text()).toContain('Schedule');
-    expect(header.find('.config-header-phase').text()).toBe('');
+    expect(header.find('.config-header-phase').exists()).toBe(false); // 非编辑态不显示空的阶段框
+  });
+
+  it('三段位置指示：◷ ! # 全部可见，当前段点亮（J/K 切换的去向一眼可见）', () => {
+    for (const [cs, lit] of [['schedule-select', '◷'], ['priority-select', '!'], ['tags-edit', '#']] as const) {
+      const wrapper = mountItem(makeTask({ configState: cs }));
+      const secs = wrapper.findAll('.config-section');
+      expect(secs.map((x) => x.text())).toEqual(['◷', '!', '#']);
+      expect(wrapper.findAll('.config-section.on').map((x) => x.text()), cs).toEqual([lit]);
+    }
   });
 
   it('priority-select：图标 ! + 标题「优先级」', () => {

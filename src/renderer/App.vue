@@ -65,9 +65,9 @@ body {
   pointer-events: auto;
 }
 
-/* Disable mouse cursor and interactions globally */
+/* 纯键盘：全局禁用鼠标交互（防止误点打乱模态状态机），但不隐藏系统指针——
+   指针移进窗口就消失，多屏办公时会找不到鼠标 */
 * {
-  cursor: none !important;
   pointer-events: none !important;
 }
 
@@ -79,23 +79,7 @@ textarea {
 
 /* NOTE: Removed hover style overrides to prevent white background issues */
 
-/* Global scrollbar styling */
-::-webkit-scrollbar {
-  width: 8px;
-}
-
-::-webkit-scrollbar-track {
-  background: #2d2d2d;
-}
-
-::-webkit-scrollbar-thumb {
-  background: #424242;
-  border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: #4f4f4f;
-}
+/* 滚动条样式统一在 style.css（*::-webkit-scrollbar，走主题令牌，浅色主题不再是深灰滚动条） */
 
 /* Help Panel styles moved to HelpPanel.vue */
 </style>

@@ -2,6 +2,8 @@ import { describe, expect, it, beforeEach } from 'vitest';
 import { mount } from '@vue/test-utils';
 import VimHeader from '../VimHeader.vue';
 import { setTheme } from '../../domain/state/prefs';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 describe('VimHeader', () => {
   beforeEach(() => {
@@ -25,5 +27,15 @@ describe('VimHeader', () => {
     // 纯键盘：header 不含任何按钮，主题切换走 T 键或 :theme 命令
     expect(wrapper.findAll('button').length).toBe(0);
     expect(wrapper.text()).not.toContain('Toggle theme');
+  });
+});
+
+describe('VimHeader 窄屏样式契约', () => {
+  // jsdom 不跑 media query：静态断言 style.css，防止宽泛选择器把 done/total 的「/」藏掉（窄窗口曾显示成「13」）
+  const css = readFileSync(resolve(__dirname, '../../style.css'), 'utf-8');
+
+  it('没有任何规则能隐藏 .stat-sep 或用 span:last-child 泛选 .stat-block 子元素', () => {
+    expect(css).not.toMatch(/\.stat-sep[^{]*\{[^}]*display:\s*none/);
+    expect(css).not.toMatch(/\.stat-block\s+span:last-child/);
   });
 });

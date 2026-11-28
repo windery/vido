@@ -21,6 +21,7 @@ import { Store } from '../state/store';
 import { TaskPriority } from '../task';
 import { parseScheduleFromString } from '../../utils/schedule-helper';
 import type { ScheduleRepeat } from '../schedule';
+import { t } from '../../i18n';
 
 /** e/c 前缀的 repeat 键位：d/w/m/y → daily/weekly/monthly/yearly */
 const REPEAT_MAP: Record<string, ScheduleRepeat> = {
@@ -59,9 +60,15 @@ export class ConfigKeyHandler {
     // edit 态由输入框独占，此处不拦截
     if (isConfigEditState(cs)) return false;
 
-    // 数字直达缓冲：任何非 1-9 键或离开 tags-select 都中断多位数字序列（33 不是两次 3）
-    if (cs !== 'tags-select' || key < '1' || key > '9') {
-      this.resetNumBuffer();
+    // 数字直达缓冲：任何非数字键或离开 tags-select 都中断多位数字序列（33 不是两次 3）。
+    // 必须先判定再重置：0 只有在多位序号窗口内才是数字（10、20），否则是「跳首项」
+    const tagDigit = cs === 'tags-select' && this.isTagDigit(key);
+    if (!tagDigit) this.resetNumBuffer();
+    // tags-select 数字直达放在 nav 块之前：nav 态下窗口内的 0 是序号的一位，不是跳首项
+    if (tagDigit) {
+      event.preventDefault();
+      this.pushTagDigit(key, taskDataManager, task);
+      return true;
     }
 
     // nav 态（j/k/0/$ 进入，焦点锁定当前任务的配置项，绝不切换任务）：
@@ -132,8 +139,13 @@ export class ConfigKeyHandler {
     }
 
     switch (key) {
+      case 'X':
+        // X = 清空全部标签（显式大写，和单删分开：按错序号再按 x 绝不会演变成全清）
+        event.preventDefault();
+        if (cs === 'tags-select' && task.tags?.length) taskDataManager.updateTaskProperty(task.id, 'tags', []);
+        return true;
       case 'x':
-        // x = 清除当前配置项：tags 高亮在某个标签上时只删该标签（数字/导航高亮），否则清空全部；schedule/priority 直接清除
+        // x = 清除当前配置项：tags 只删高亮的那个标签（没有高亮则提示、不动数据）；schedule/priority 直接清除
         event.preventDefault();
         {
           const nav = (state as any).configNavIndex;
@@ -141,7 +153,7 @@ export class ConfigKeyHandler {
             const tags = task.tags || [];
             taskDataManager.updateTaskProperty(task.id, 'tags', tags.filter((_: string, i: number) => i !== nav - 1));
           } else if (cs === 'tags-select') {
-            taskDataManager.updateTaskProperty(task.id, 'tags', []);
+            if (task.tags?.length) taskDataManager.setFlashMessage(t('flash.tagPickFirst'));
           } else if (cs === 'schedule-select') {
             taskDataManager.updateTaskProperty(task.id, 'schedule', undefined);
           } else if (cs === 'priority-select') {
@@ -223,25 +235,6 @@ export class ConfigKeyHandler {
           this.jumpNav(taskDataManager, task, cs, 'last');
           return true;
         }
-        // tags-select 数字直达：连按数字在 600ms 窗口内累加成多位序号（3→33），
-        // 编号存在则高亮该标签，不存在则取消高亮（显示与操作一致）；越界无动作
-        if (cs === 'tags-select' && key >= '1' && key <= '9') {
-          event.preventDefault();
-          const now = Date.now();
-          if (now - this.numPendingAt > 600) this.numBuffer = '';
-          this.numBuffer += key;
-          this.numPendingAt = now;
-          if (this.numTimeout) clearTimeout(this.numTimeout);
-          this.numTimeout = setTimeout(() => this.resetNumBuffer(), 600);
-          const n = parseInt(this.numBuffer, 10);
-          const tags = task.tags || [];
-          if (n >= 1 && n <= tags.length) {
-            taskDataManager.setConfigNavIndex(n);
-          } else {
-            taskDataManager.setConfigNavIndex(0); // 编号不存在：取消高亮
-          }
-          return true;
-        }
         if (cs === 'schedule-select') this.handleSchedule(event, key, taskDataManager, task.id);
         else if (cs === 'priority-select') this.handlePriority(event, key, taskDataManager, task.id);
         // tags-select：无快捷选择，直接消费
@@ -266,6 +259,24 @@ export class ConfigKeyHandler {
   }
 
   /** 清空数字直达缓冲（超时/非数字键/离开 tags-select 时调用） */
+  /** 是否 tags 序号的一位：1-9 总是；0 只在多位序号窗口内（10、20） */
+  private isTagDigit(key: string): boolean {
+    if (key >= '1' && key <= '9') return true;
+    return key === '0' && this.numBuffer !== '' && Date.now() - this.numPendingAt <= 600;
+  }
+
+  /** 连按数字在 600ms 窗口内累加成多位序号（3→33、1→10）；编号存在则高亮该标签，不存在则取消高亮 */
+  private pushTagDigit(key: string, tdm: Store, task: any): void {
+    const now = Date.now();
+    if (now - this.numPendingAt > 600) this.numBuffer = '';
+    this.numBuffer += key;
+    this.numPendingAt = now;
+    if (this.numTimeout) clearTimeout(this.numTimeout);
+    this.numTimeout = setTimeout(() => this.resetNumBuffer(), 600);
+    const n = parseInt(this.numBuffer, 10);
+    tdm.setConfigNavIndex(n >= 1 && n <= (task.tags?.length || 0) ? n : 0);
+  }
+
   private resetNumBuffer(): void {
     this.numBuffer = '';
     this.numPendingAt = 0;
@@ -295,15 +306,13 @@ export class ConfigKeyHandler {
   }
 
   /** schedule-select 的 nav 选项（固定排序：时间序 + 自定义；清除走 x 键，不作为导航项） */
-  private static readonly SCHEDULE_OPTIONS = ['today', 'tomorrow', 'next_week', 'custom'] as const;
+  static readonly SCHEDULE_OPTIONS = ['today', 'tomorrow', 'next_week', 'custom'] as const;
   /** priority-select 的 nav 选项（固定排序：优先级降序；清除走 x 键） */
-  private static readonly PRIORITY_OPTIONS = ['high', 'medium', 'low'] as const;
+  static readonly PRIORITY_OPTIONS = ['high', 'medium', 'low'] as const;
 
   /** nav 选项总数（tags = 标签数 + add + clear） */
   private navTotal(task: any, cs: string): number {
-    if (cs === 'tags-select') return (task.tags?.length || 0) + 1; // 各标签 + Add
-    if (cs === 'schedule-select') return ConfigKeyHandler.SCHEDULE_OPTIONS.length;
-    return ConfigKeyHandler.PRIORITY_OPTIONS.length;
+    return configNavTotal(task, cs);
   }
 
   /** j/0 → 第一项、k/$ → 最后一项（固定起点，与当前值无关）；nav 内 0/$ 直达首/尾 */
@@ -342,4 +351,12 @@ export class ConfigKeyHandler {
     }
     tdm.setConfigNavIndex(0);
   }
+}
+
+/** 配置面板 nav 候选数：j/k 循环与状态栏 [n/total] 共用这一处（曾各写一份，状态栏分母多算 1） */
+export function configNavTotal(task: { tags?: string[] } | null | undefined, cs: string | undefined): number {
+  if (cs === 'tags-select') return (task?.tags?.length || 0) + 1; // 各标签 + Add
+  if (cs === 'schedule-select') return ConfigKeyHandler.SCHEDULE_OPTIONS.length;
+  if (cs === 'priority-select') return ConfigKeyHandler.PRIORITY_OPTIONS.length;
+  return 0;
 }

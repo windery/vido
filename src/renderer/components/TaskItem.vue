@@ -41,10 +41,10 @@
             <span v-if="task.tags && task.tags.length" class="meta-tags">
                 <span v-for="tag in task.tags" :key="tag" class="meta-tag">#{{ tag }}</span>
             </span>
-            <span v-if="task.schedule" class="meta-schedule" :class="'sch-' + getScheduleDisplay(task.schedule).status">
-                {{ getScheduleDisplay(task.schedule).text }}
+            <span v-if="task.schedule && scheduleView" class="meta-schedule" :class="'sch-' + scheduleView.status">
+                <span class="meta-sch-icon">◷</span>{{ scheduleView.text }}
                 <span v-if="task.schedule.repeat" class="meta-repeat">·{{ REPEAT_LABEL[task.schedule.repeat] }}</span>
-                <span v-if="isScheduleExpired(task.schedule)" class="expired-indicator">{{ t('task.expired') }}</span>
+                <span v-if="scheduleView.expired" class="expired-indicator">{{ t('task.expired') }}</span>
             </span>
         </div>
 
@@ -54,7 +54,13 @@
           <div class="config-header">
             <span class="config-header-icon" :class="configHeaderInfo.cls">{{ configHeaderInfo.icon }}</span>
             <span class="config-header-title">{{ configHeaderInfo.title }}</span>
-            <span class="config-header-phase">{{ configHeaderInfo.phase }}</span>
+            <!-- 三段位置指示：J 下一段 / K 上一段，当前段点亮（面板一次只展开一段，看得出还有另外两段） -->
+            <span class="config-sections">
+              <span class="config-sections-keys">J/K</span>
+              <span v-for="sec in CONFIG_SECTIONS" :key="sec.key" class="config-section"
+                :class="{ on: task.configState?.startsWith(sec.key) }">{{ sec.icon }}</span>
+            </span>
+            <span v-if="configHeaderInfo.phase" class="config-header-phase">{{ configHeaderInfo.phase }}</span>
           </div>
           <!-- Schedule -->
           <template v-if="task.configState === 'schedule-select' || task.configState === 'schedule-edit'">
@@ -114,13 +120,14 @@
 
 <script setup lang="ts">
 import { ref, nextTick, watchEffect, computed } from 'vue';
-import { Task, TaskState, TaskPriority } from '../domain/task';
+import { Task, TaskState, TaskPriority, normalizeTag } from '../domain/task';
 import { REPEAT_LABEL } from '../domain/schedule';
 import { getScheduleDisplay, getScheduleDisplayText, isScheduleExpired, parseScheduleFromString } from '../utils/schedule-helper';
 import { getCurrentDate } from '../utils/date-formatter';
 import TaskContent from './TaskContent.vue';
 import { useTaskState } from '../composables/use-task-state';
 import { t } from '../i18n';
+import { useNow } from '../composables/use-now';
 
 interface Props {
     task: Task;
@@ -141,6 +148,21 @@ interface Emits {
 
 const props = defineProps<Props>();
 const emit = defineEmits<Emits>();
+// 分钟时钟：Today/过期标记跨午夜、过点后自动刷新
+const now = useNow();
+
+/** meta 行日程：已完成的任务不算过期（不标红、不挂 expired） */
+const scheduleView = computed(() => {
+    const s = props.task.schedule;
+    if (!s) return null;
+    const d = getScheduleDisplay(s, now.value);
+    const done = props.task.completed;
+    return {
+        text: d.text,
+        status: done && d.status === 'overdue' ? 'normal' : d.status,
+        expired: !done && isScheduleExpired(s, now.value),
+    };
+});
 
 // 配置面板 nav 高亮序号（0 = 未进入 nav）：j/k/数字导航、Enter 选中、x 删除高亮标签
 const { configNavIndex } = useTaskState();
@@ -296,7 +318,7 @@ watchEffect(() => {
 const saveTagInput = () => {
   // 输入法选字确认的 Enter 不保存
   if (configComposing.value) return;
-  const val = tagInputValue.value.trim();
+  const val = normalizeTag(tagInputValue.value);
   if (val) {
     const tdm = useTaskState().taskDataManager;
     const currentTags = props.task.tags || [];
@@ -358,6 +380,12 @@ const getPriorityMark = (priority?: TaskPriority): string => {
 };
 
 // 配置面板标题：符号即语义，明确当前配置项；phase 区分 select / edit 阶段
+const CONFIG_SECTIONS = [
+    { key: 'schedule', icon: '◷' },
+    { key: 'priority', icon: '!' },
+    { key: 'tags', icon: '#' },
+] as const;
+
 const configHeaderInfo = computed(() => {
     const cs = props.task.configState;
     switch (cs) {
@@ -590,6 +618,10 @@ watchEffect(() => {
     font-size: 11px;
 }
 
+.meta-sch-icon {
+    margin-right: 2px;
+}
+
 .meta-schedule {
     display: flex;
     align-items: center;
@@ -603,13 +635,13 @@ watchEffect(() => {
    today=今天（柔绿）/ overdue=过期（柔红）/
    upcoming=未来7天内（柔琥珀）/ normal=远期（灰） */
 .meta-schedule.sch-today {
-    color: #7fbd90;
+    color: var(--sch-today);
 }
 .meta-schedule.sch-overdue {
-    color: #d99a9a;
+    color: var(--sch-overdue);
 }
 .meta-schedule.sch-upcoming {
-    color: #c9b576;
+    color: var(--sch-upcoming);
 }
 
 /* 重复标记：比日程文字更淡的辅助信息 */
@@ -720,8 +752,25 @@ watchEffect(() => {
   color: var(--text);
 }
 
-.config-header-phase {
+.config-sections {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-dim); /* 提示文字也要 ≥ 4.5:1（--text-faint 在浅色底只有约 2.5:1） */
+}
+
+.config-sections-keys {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+}
+
+.config-section.on {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.config-header-phase {
   font-size: 10px;
   font-weight: 400;
   color: var(--mode-lastline);

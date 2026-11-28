@@ -63,7 +63,7 @@ Download the installer for your platform from [GitHub Releases](https://github.c
 | `o` / `O` | New task below / above |
 | `Enter` | Edit title |
 | `i` | Edit content (vim text mode) |
-| `Space` | Toggle completion |
+| `Space` | Toggle completion (repeating task: done for now, moves to its next occurrence) |
 | `f` | Toggle flag `⚑` |
 | `dd` | Delete task |
 | `yy` / `p` | Copy / paste task |
@@ -105,7 +105,7 @@ Download the installer for your platform from [GitHub Releases](https://github.c
 
 | Key | Action |
 |---|---|
-| `J` / `K` | Switch sections: schedule ↔ priority ↔ tags |
+| `J` / `K` | Next / previous section: schedule → priority → tags (wraps) |
 | `cs` / `cp` / `ct` | Jump straight to a section |
 | `j` / `k` / `0` / `$` | Highlight candidates (`j/0` first, `k/$` last), `Enter` selects |
 | Schedule `1` / `2` / `3` | Today / tomorrow / next week |
@@ -113,7 +113,8 @@ Download the installer for your platform from [GitHub Releases](https://github.c
 | Priority `1` / `2` / `3` | `!!!` / `!!` / `!` |
 | Tags `Enter` | Add a tag |
 | Tags `1-9` | Jump to the N-th tag (multi-digit: `12` → 12th; invalid cancels the highlight) |
-| `x` | Clear current item (tags: delete highlighted / clear all; schedule/priority: clear) |
+| `x` | Clear current item (tags: delete highlighted only; schedule/priority: clear) |
+| `X` | Clear all tags |
 | `ed` / `ew` / `em` / `ey` | Repeat: daily / weekly / monthly / yearly |
 | `cd` / `cw` / `cm` / `cy` | Clear the matching repeat |
 | `Esc` | Exit navigation / collapse panel |

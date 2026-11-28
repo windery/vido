@@ -33,7 +33,7 @@ export async function saveJsonFile(filename: string, data: any): Promise<void> {
     const result = await electronAPI.invoke('save-json-file', filename, data);
 
     if (result.success) {
-      logger.info('FileOperations', `Saved JSON file: ${filename}`);
+      logger.debug('FileOperations', `Saved JSON file: ${filename}`); // 主进程已记 INFO（含完整路径），此处不重复
     } else {
       throw new Error(result.error);
     }
@@ -69,7 +69,7 @@ export async function loadJsonFile(filename: string): Promise<any | null> {
     const result = await electronAPI.invoke('load-json-file', filename);
 
     if (result.success) {
-      logger.info('FileOperations', `Loaded JSON file: ${filename}`);
+      logger.debug('FileOperations', `Loaded JSON file: ${filename}`);
       return result.data;
     } else {
       throw new Error(result.error);
@@ -80,89 +80,5 @@ export async function loadJsonFile(filename: string): Promise<any | null> {
       filename,
     });
     return null;
-  }
-}
-
-/**
- * 检查 JSON 文件是否存在
- */
-export async function jsonFileExists(filename: string): Promise<boolean> {
-  if (!isElectronEnvironment()) {
-    // 在非 Electron 环境中检查 localStorage
-    return localStorage.getItem(`vido-${filename}`) !== null;
-  }
-
-  try {
-    const result = await electronAPI.invoke('json-file-exists', filename);
-
-    if (result.success) {
-      return result.exists;
-    } else {
-      throw new Error(result.error);
-    }
-  } catch (error) {
-    logger.error('FileOperations', 'Failed to check file existence', {
-      error,
-      filename,
-    });
-    return false;
-  }
-}
-
-/**
- * 删除 JSON 文件
- */
-export async function deleteJsonFile(filename: string): Promise<void> {
-  if (!isElectronEnvironment()) {
-    // 在非 Electron 环境中删除 localStorage 项
-    localStorage.removeItem(`vido-${filename}`);
-    return;
-  }
-
-  try {
-    const result = await electronAPI.invoke('delete-json-file', filename);
-
-    if (result.success) {
-      logger.info('FileOperations', `Deleted JSON file: ${filename}`);
-    } else {
-      throw new Error(result.error);
-    }
-  } catch (error) {
-    logger.error('FileOperations', 'Failed to delete JSON file', {
-      error,
-      filename,
-    });
-    throw error;
-  }
-}
-
-/**
- * 获取所有 JSON 文件列表
- */
-export async function listJsonFiles(): Promise<string[]> {
-  if (!isElectronEnvironment()) {
-    // 在非 Electron 环境中列出 localStorage 中的 vido 文件
-    const files: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (key && key.startsWith('vido-')) {
-        files.push(key.substring(5));
-      }
-    }
-    return files;
-  }
-
-  try {
-    const result = await electronAPI.invoke('list-json-files');
-
-    if (result.success) {
-      logger.info('FileOperations', `Found ${result.files.length} JSON files`);
-      return result.files;
-    } else {
-      throw new Error(result.error);
-    }
-  } catch (error) {
-    logger.error('FileOperations', 'Failed to list JSON files', { error });
-    return [];
   }
 }

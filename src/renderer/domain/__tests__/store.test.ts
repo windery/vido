@@ -833,11 +833,11 @@ describe('Store — content-nav vim 编辑操作', () => {
     expect(cur(s).content).toBe(''); // col=5 删 [0,5) 整行
   });
 
-  it('dgg 删第 1 行到光标行', () => {
-    const s = makeNavStore('a\nb\nc');
+  it('dgg 删第 1 行到光标行（含光标行，vim 按行语义）', () => {
+    const s = makeNavStore('a\nb\nc\nd');
     s.moveCursorDown(); s.moveCursorDown(); // 第 3 行
     s.deleteToFirstLine();
-    expect(cur(s).content).toBe('c');
+    expect(cur(s).content).toBe('d');
     expect(cur(s).cursorLine).toBe(0);
   });
 
@@ -879,10 +879,10 @@ describe('Store — content-nav vim 编辑操作', () => {
 
   it('yw + p 复制词并在光标后粘贴', () => {
     const s = makeNavStore('ab cd');
-    s.copyWord(); // 复制 'ab'
+    s.copyWord(); // yw 复制到下一个词首：'ab '（vim 语义，含词后空白）
     s.moveCursorWordForward(); // 光标到 'cd' 开头 col=3
-    s.pasteAfter(); // 在 col=3 后插入 ab
-    expect(cur(s).content).toBe('ab abcd');
+    s.pasteAfter(); // 在 col=3 处插入
+    expect(cur(s).content).toBe('ab ab cd');
   });
 
   it('u 撤销编辑操作', () => {
@@ -1641,5 +1641,337 @@ describe('Store — vim * / # 词搜索', () => {
     const s = makeSearchStore();
     s.searchWordUnderCursor(-1);
     expect(s.manager.list.selected?.id).toBe(3);
+  });
+});
+
+describe('Store — o/O 新建后标题留空退出：撤回空任务', () => {
+  let store: Store;
+  const openNew = () => {
+    store.createNewTask('', true);
+    store.transition('Enter');
+    store.startTitleEditing();
+  };
+  const exitEdit = (key = 'Escape') => {
+    store.transition(key);
+    return store.discardEmptyNewTask();
+  };
+
+  beforeEach(() => {
+    store = makeStore();
+  });
+
+  it('o 后直接 Esc / Enter：空任务被撤回，选中回到原任务', () => {
+    for (const key of ['Escape', 'Enter']) {
+      openNew();
+      expect(store.manager.list.items).toHaveLength(2);
+      expect(exitEdit(key)).toBe(true);
+      expect(store.manager.list.items.map((t) => t.id)).toEqual([1]);
+      expect(store.manager.list.selected?.id).toBe(1);
+    }
+  });
+
+  it('撤回后 u 不会再「撤销」一个看不见的空任务（历史一并丢弃）', () => {
+    store.updateTaskProperty(1, 'title', 'Renamed');
+    openNew();
+    exitEdit();
+    store.undo();
+    expect(store.manager.list.items).toHaveLength(1);
+    expect(store.manager.list.items[0].title).toBe('Test'); // u 撤销的是之前的重命名
+  });
+
+  it('输入过又删空：同样撤回且历史干净', () => {
+    openNew();
+    const id = store.manager.list.selected!.id;
+    store.updateTaskProperty(id, 'title', 'abc');
+    store.updateTaskProperty(id, 'title', '');
+    expect(exitEdit()).toBe(true);
+    expect(store.manager.list.items.map((t) => t.id)).toEqual([1]);
+    store.undo();
+    expect(store.manager.list.items.map((t) => t.id)).toEqual([1]);
+  });
+
+  it('写了标题的新任务保留', () => {
+    openNew();
+    store.updateTaskProperty(store.manager.list.selected!.id, 'title', '买牛奶');
+    expect(exitEdit()).toBe(false);
+    expect(store.manager.list.items).toHaveLength(2);
+  });
+
+  it('编辑已有任务把标题清空：不删除（只撤回刚新建的）', () => {
+    store.transition('Enter');
+    store.startTitleEditing();
+    store.updateTaskProperty(1, 'title', '');
+    expect(exitEdit()).toBe(false);
+    expect(store.manager.list.items).toHaveLength(1);
+  });
+
+  it(':new 带标题新建不进入撤回判定', () => {
+    store.createNewTask('写周报', true);
+    expect(store.discardEmptyNewTask()).toBe(false);
+    expect(store.manager.list.items).toHaveLength(2);
+  });
+});
+
+describe('Store — 撤销/重做保留日程重复（repeat）', () => {
+  it('在别的任务上 u / Ctrl-R 后，已设 repeat 的日程不丢', () => {
+    // 注意不用 createNewTask：新建任务处于标题编辑态，后续变更会并入同一条撤销记录
+    const store = new Store();
+    const a = new Task(1); a.title = 'A';
+    const b = new Task(2); b.title = 'B'; b.selected = true; b.status = TaskState.SELECTED;
+    store.manager = new TaskListManager(new TaskList([a, b]), 3);
+    store.updateTaskProperty(1, 'schedule', createTodaySchedule());
+    store.setScheduleRepeat(1, 'daily' as any);
+    store.toggleTaskCompletion(); // 作用在选中任务 B 上
+    store.undo();
+    store.redo();
+    store.undo();
+    expect(store.manager.list.items.find((t) => t.id === 1)!.schedule?.repeat).toBe('daily');
+  });
+});
+
+describe('Store — 搜索过滤态：选中项永远是屏幕上看得见的', () => {
+  function searchStore(): Store {
+    const store = new Store();
+    const mk = (id: number, title: string) => { const t = new Task(id); t.title = title; return t; };
+    const tasks = [mk(1, 'alpha-1'), mk(2, 'beta-innocent'), mk(3, 'alpha-2'), mk(4, 'gamma')];
+    tasks[0].selected = true; tasks[0].status = TaskState.SELECTED;
+    store.manager = new TaskListManager(new TaskList(tasks), 5);
+    return store;
+  }
+  const search = (store: Store, term: string) => {
+    store.state.lastlineContent = '/' + term;
+    store.applySearch();
+  };
+  const ids = (store: Store) => store.manager.list.items.map((t) => t.id);
+
+  it('删掉唯一匹配后再 dd：不删屏幕外的隐藏任务（曾连删 alpha-1 和 beta-innocent）', () => {
+    const store = searchStore();
+    search(store, 'alpha-1');
+    store.deleteSelectedTask();
+    expect(store.manager.list.selected).toBeNull();
+    store.deleteSelectedTask();
+    expect(ids(store)).toEqual([2, 3, 4]);
+  });
+
+  it('删除后落到下一个可见匹配，而不是相邻的隐藏任务', () => {
+    const store = searchStore();
+    search(store, 'alpha');
+    store.deleteSelectedTask();
+    expect(store.manager.list.selected?.id).toBe(3);
+  });
+
+  it('gg / G / {n}G 只在匹配集内跳', () => {
+    const store = searchStore();
+    search(store, 'alpha'); // alpha-1, alpha-2
+    store.goToLast();
+    expect(store.manager.list.selected?.id).toBe(3);
+    store.goToFirst();
+    expect(store.manager.list.selected?.id).toBe(1);
+    expect(store.visibleTasks().map((t) => t.id)).toEqual([1, 3]);
+  });
+
+  it('无匹配：取消选中；清除搜索后重新选中第一项', () => {
+    const store = searchStore();
+    search(store, 'zzz');
+    expect(store.manager.list.selected).toBeNull();
+    store.clearSearch();
+    expect(store.manager.list.selected?.id).toBe(1);
+  });
+
+  it('搜索态 o 新建：先退出过滤，新任务看得见', () => {
+    const store = searchStore();
+    search(store, 'alpha');
+    const t = store.createNewTask('', true);
+    expect(store.state.lastlineContent).toBe('');
+    expect(store.visibleTasks().some((x) => x.id === t.id)).toBe(true);
+  });
+});
+
+describe('Store — 标题编辑退出：改名 Esc 放弃，新建 Esc 保留', () => {
+  let store: Store;
+  beforeEach(() => { store = makeStore(); });
+  const rename = (title: string) => {
+    store.transition('Enter');
+    store.startTitleEditing();
+    store.updateTaskProperty(1, 'title', title);
+  };
+
+  it('已有任务改名后 Esc：回到原标题，且不留撤销记录', () => {
+    store.updateTaskProperty(1, 'content', 'changed'); // 之前的一次变更
+    rename('Test WRONG');
+    store.transition('Escape');
+    store.finishTitleEditing(true);
+    expect(store.manager.list.items[0].title).toBe('Test');
+    store.undo(); // 撤销的是之前那次内容修改，而不是一条「改名又改回」的空记录
+    expect(store.manager.list.items[0].content).toBe('line1\nline2');
+  });
+
+  it('已有任务改名后 Enter：保存', () => {
+    rename('Renamed');
+    store.transition('Enter');
+    store.finishTitleEditing(false);
+    expect(store.manager.list.items[0].title).toBe('Renamed');
+  });
+
+  it('o 新建并输入后 Esc：保留输入的标题（vim 的 o 是插入一行）', () => {
+    const t = store.createNewTask('', true);
+    store.transition('Enter');
+    store.startTitleEditing();
+    store.updateTaskProperty(t.id, 'title', '买牛奶');
+    store.transition('Escape');
+    store.finishTitleEditing(true);
+    expect(store.manager.list.items.find((x) => x.id === t.id)?.title).toBe('买牛奶');
+  });
+});
+
+describe('Store — 空剪贴板 p', () => {
+  it('不改数据、不记 paste 日志，只提示 yy 复制', () => {
+    const store = makeStore();
+    const spy = vi.spyOn(logger, 'info');
+    expect(store.pasteTask()).toBe(false);
+    expect(store.manager.list.items).toHaveLength(1);
+    expect(spy.mock.calls.some((c) => c[1] === 'paste task')).toBe(false);
+    expect(store.state.flashMessage).toContain('yy');
+    spy.mockRestore();
+  });
+});
+
+describe('Store — 审查第 1 轮回归：取消草稿/改名不冲掉重做；撤销/粘贴后搜索态不选中隐藏任务', () => {
+  function abStore(): Store {
+    const store = new Store();
+    const a = new Task(1); a.title = 'Alpha'; a.selected = true; a.status = TaskState.SELECTED;
+    const b = new Task(2); b.title = 'Beta';
+    store.manager = new TaskListManager(new TaskList([a, b]), 3);
+    store.syncSelection();
+    return store;
+  }
+  const ids = (s: Store) => s.manager.list.items.map((t) => t.id);
+
+  it('dd → u → O → Esc（空草稿）→ Ctrl-R：仍能重做那次删除', () => {
+    const s = abStore();
+    s.deleteSelectedTask();
+    s.undo();
+    expect(ids(s)).toEqual([1, 2]);
+    s.createNewTask('', false);
+    s.transition('Enter');
+    s.startTitleEditing();
+    s.transition('Escape');
+    s.finishTitleEditing(true);
+    expect(ids(s)).toEqual([1, 2]);
+    s.redo();
+    expect(ids(s)).toEqual([2]);
+  });
+
+  it('dd → u → 改名 → Esc 放弃 → Ctrl-R：仍能重做那次删除', () => {
+    const s = abStore();
+    s.deleteSelectedTask();
+    s.undo();
+    s.transition('Enter');
+    s.startTitleEditing();
+    s.updateTaskProperty(1, 'title', 'Alpha WRONG');
+    s.transition('Escape');
+    s.finishTitleEditing(true);
+    expect(s.manager.list.items[0].title).toBe('Alpha');
+    s.redo();
+    expect(ids(s)).toEqual([2]);
+  });
+
+  it('选中 Alpha 按 f → 搜索 Beta → u → dd：删的是屏幕上的 Beta，不是隐藏的 Alpha', () => {
+    const s = abStore();
+    s.toggleFlag();
+    s.state.lastlineContent = '/Beta';
+    s.applySearch();
+    s.undo();
+    expect(s.visibleTasks().some((t) => t.selected)).toBe(true);
+    s.deleteSelectedTask();
+    expect(ids(s)).toEqual([1]);
+  });
+
+  it('yy Alpha → 搜索无匹配 → P：退出过滤，粘出的副本看得见且被选中', () => {
+    const s = abStore();
+    s.copySelectedTask();
+    s.state.lastlineContent = '/zzz';
+    s.applySearch();
+    expect(s.pasteTask(true)).toBe(true);
+    expect(s.state.lastlineContent).toBe('');
+    const sel = s.manager.list.selected!;
+    expect(sel.title).toBe('Alpha');
+    expect(sel.id).not.toBe(1);
+  });
+
+  it('选中项被搜索隐藏时 dd 什么都不做（兜底）', () => {
+    const s = abStore();
+    s.state.lastlineContent = '/Beta'; // 不调用 applySearch：模拟选中仍停在隐藏的 Alpha
+    s.deleteSelectedTask();
+    expect(ids(s)).toEqual([1, 2]);
+  });
+});
+
+describe('Store — Space 完成重复任务：排到下一次而不是整串完成', () => {
+  it('每天重复：日程前进一天、任务仍未完成、有提示；u 撤销回原日程；普通任务照常完成', () => {
+    const store = makeStore();
+    store.updateTaskProperty(1, 'schedule', createTodaySchedule());
+    store.setScheduleRepeat(1, 'daily' as any);
+    const before = store.manager.list.items[0].schedule!.quickTime!.date!;
+    store.toggleTaskCompletion();
+    const t = store.manager.list.items[0];
+    expect(t.completed).toBe(false);
+    expect(t.schedule!.quickTime!.date! > before).toBe(true);
+    expect(t.schedule!.repeat).toBe('daily');
+    expect(store.state.flashMessage).toContain('next');
+    store.undo();
+    expect(store.manager.list.items[0].schedule!.quickTime!.date).toBe(before);
+
+    store.setScheduleRepeat(1, undefined);
+    store.toggleTaskCompletion();
+    expect(store.manager.list.items[0].completed).toBe(true);
+  });
+});
+
+describe('Store — 审查第 2 轮回归', () => {
+  function abStore(): Store {
+    const store = new Store();
+    const a = new Task(1); a.title = 'Alpha'; a.selected = true; a.status = TaskState.SELECTED;
+    const b = new Task(2); b.title = 'Beta';
+    store.manager = new TaskListManager(new TaskList([a, b]), 3);
+    store.syncSelection();
+    return store;
+  }
+  const ids = (s: Store) => s.manager.list.items.map((t) => t.id);
+
+  it('dd → u → 改名成别的再改回 Alpha → Esc → Ctrl-R：仍能重做删除（只剩 Beta）', () => {
+    const s = abStore();
+    s.deleteSelectedTask();
+    s.undo();
+    s.transition('Enter');
+    s.startTitleEditing();
+    s.updateTaskProperty(1, 'title', 'Something');
+    s.updateTaskProperty(1, 'title', 'Alpha');
+    s.transition('Escape');
+    s.finishTitleEditing(true);
+    s.redo();
+    expect(ids(s)).toEqual([2]);
+  });
+
+  it('搜索 /Alpha 中把它改名为 Delta 并提交：选中项落回可见集，Space 不推进看不见的 Delta', () => {
+    const s = abStore();
+    s.updateTaskProperty(1, 'schedule', createSpecificDateTimeSchedule('2026-11-28 09:00:00'));
+    s.setScheduleRepeat(1, 'daily' as any);
+    const before = JSON.stringify(s.manager.list.items[0].schedule);
+    s.state.lastlineContent = '/Alpha';
+    s.applySearch();
+    s.transition('Enter');
+    s.startTitleEditing();
+    s.updateTaskProperty(1, 'title', 'Delta');
+    expect(s.visibleTasks().map((t) => t.id)).toEqual([1]); // 改名途中不再匹配，行也不能消失（否则打不完字）
+    s.transition('Enter');
+    s.finishTitleEditing(false);
+    expect(s.visibleTasks()).toHaveLength(0);
+    expect(s.manager.list.selected).toBeNull();
+    s.toggleTaskCompletion();
+    s.toggleFlag();
+    const delta = s.manager.list.items.find((t) => t.id === 1)!;
+    expect(JSON.stringify(delta.schedule)).toBe(before);
+    expect(delta.flagged).toBe(false);
   });
 });
