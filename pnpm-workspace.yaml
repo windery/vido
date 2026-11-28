@@ -1,0 +1,12 @@
+# 允许执行安装脚本的依赖（electron 需下载二进制，esbuild 需装平台包）。
+# pnpm 11 读 allowBuilds；pnpm 10 读 onlyBuiltDependencies（.npmrc 的 only-built-dependencies 在 pnpm 11 已失效）。
+allowBuilds:
+  electron: true
+  esbuild: true
+  utf-8-validate: true
+  vue-demi: true
+onlyBuiltDependencies:
+  - electron
+  - esbuild
+  - utf-8-validate
+  - vue-demi
