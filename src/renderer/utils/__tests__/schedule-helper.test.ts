@@ -10,6 +10,7 @@ import {
   createWeekdaySchedule,
   getScheduleDisplay,
   nextOccurrence,
+  advanceRepeat,
 } from '../schedule-helper';
 import { Schedule, ScheduleType, Weekday } from '../../domain/schedule';
 
@@ -48,23 +49,13 @@ describe('parseScheduleFromString', () => {
     }
   });
 
-  it('parses "每周一" as recurring', () => {
-    const s = parseScheduleFromString('每周一');
-    expect(s!.type).toBe(ScheduleType.WEEKLY);
-    expect(s!.weeklyTime?.days).toEqual([Weekday.MONDAY]);
-    expect(s!.weeklyTime?.recurring).toBe(true);
-  });
-
-  it('parses "every monday" as recurring', () => {
-    const s = parseScheduleFromString('every monday');
-    expect(s!.weeklyTime?.days).toEqual([Weekday.MONDAY]);
-    expect(s!.weeklyTime?.recurring).toBe(true);
-  });
-
-  it('prefers exact match over substring', () => {
-    // 'mon' should match exactly, not 'monday' substring
-    const s = parseScheduleFromString('every mon');
-    expect(s!.weeklyTime?.days).toEqual([Weekday.MONDAY]);
+  it('every 周几 / 每周几 = 从即将到来的那天起每周重复（具体日期 + weekly，完成后能滚到下一次）', () => {
+    for (const word of ['每周一', 'every monday', 'every mon']) {
+      const s = parseScheduleFromString(word)!;
+      expect(s.type, word).toBe(ScheduleType.QUICK);
+      expect(s.repeat, word).toBe('weekly');
+      expect(new Date(s.quickTime!.date + 'T00:00:00').getDay(), word).toBe(Weekday.MONDAY);
+    }
   });
 
   it('纯日期 "2026-05-15" = 全天（不捏造 10:00，否则当天 10 点后刚输完就显示过期）', () => {
@@ -338,5 +329,32 @@ describe('重复日程：显示下一次出现，不挂过期', () => {
 
   it('起始日在未来：就是起始日', () => {
     expect(nextOccurrence('2026-12-05', 'daily', NOW)).toBe('2026-12-05');
+  });
+});
+
+describe('advanceRepeat — 完成一次重复任务排到下一次', () => {
+  const NOW = new Date(2026, 10, 28, 15, 0); // 2026-11-28 周六
+  const q = (date: string, repeat: any) => new Schedule(ScheduleType.QUICK, { quickTime: { date }, repeat });
+
+  it('每天：今天这次完成 → 明天', () => {
+    expect(advanceRepeat(q('2026-11-20', 'daily'), NOW)?.date).toBe('2026-11-29');
+  });
+
+  it('每周：当前这次（11-30）之后的下一次 → 12-07；带时刻的保留时刻', () => {
+    expect(advanceRepeat(q('2026-11-23', 'weekly'), NOW)?.date).toBe('2026-12-07');
+    const timed = new Schedule(ScheduleType.TIME, { quickTime: { time: '2026-11-28 09:30:00' }, repeat: 'daily' });
+    expect(advanceRepeat(timed, NOW)?.schedule.quickTime?.time).toBe('2026-11-29 09:30:00');
+  });
+
+  it('每月 31 号：当前这次是 12-31（11 月没有 31 号被跳过），完成后排到 1-31', () => {
+    expect(nextOccurrence('2026-10-31', 'monthly', NOW)).toBe('2026-12-31');
+    expect(advanceRepeat(q('2026-10-31', 'monthly'), NOW)?.date).toBe('2027-01-31');
+  });
+
+  it('旧存档的 every 周一（weekly 类型）也能滚动；不是重复日程返回 null', () => {
+    const legacy = new Schedule(ScheduleType.WEEKLY, { weeklyTime: { days: [1], recurring: true } });
+    expect(advanceRepeat(legacy, NOW)?.date).toBe('2026-12-07');
+    expect(advanceRepeat(q('2026-11-28', undefined), NOW)).toBeNull();
+    expect(advanceRepeat(undefined, NOW)).toBeNull();
   });
 });

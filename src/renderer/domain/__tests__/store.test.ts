@@ -1906,3 +1906,24 @@ describe('Store — 审查第 1 轮回归：取消草稿/改名不冲掉重做�
     expect(ids(s)).toEqual([1, 2]);
   });
 });
+
+describe('Store — Space 完成重复任务：排到下一次而不是整串完成', () => {
+  it('每天重复：日程前进一天、任务仍未完成、有提示；u 撤销回原日程；普通任务照常完成', () => {
+    const store = makeStore();
+    store.updateTaskProperty(1, 'schedule', createTodaySchedule());
+    store.setScheduleRepeat(1, 'daily' as any);
+    const before = store.manager.list.items[0].schedule!.quickTime!.date!;
+    store.toggleTaskCompletion();
+    const t = store.manager.list.items[0];
+    expect(t.completed).toBe(false);
+    expect(t.schedule!.quickTime!.date! > before).toBe(true);
+    expect(t.schedule!.repeat).toBe('daily');
+    expect(store.state.flashMessage).toContain('next');
+    store.undo();
+    expect(store.manager.list.items[0].schedule!.quickTime!.date).toBe(before);
+
+    store.setScheduleRepeat(1, undefined);
+    store.toggleTaskCompletion();
+    expect(store.manager.list.items[0].completed).toBe(true);
+  });
+});

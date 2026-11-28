@@ -63,7 +63,7 @@ Download the installer for your platform from [GitHub Releases](https://github.c
 | `o` / `O` | New task below / above |
 | `Enter` | Edit title |
 | `i` | Edit content (vim text mode) |
-| `Space` | Toggle completion |
+| `Space` | Toggle completion (repeating task: done for now, moves to its next occurrence) |
 | `f` | Toggle flag `⚑` |
 | `dd` | Delete task |
 | `yy` / `p` | Copy / paste task |

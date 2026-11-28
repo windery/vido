@@ -193,7 +193,8 @@ function parseScheduleBody(timeStr: string): Schedule | null {
   // 这样会进日历、会过期（无锚点的「周一」既不知道是哪周，也永远不会过期）
   const weekdaySchedule = (weekday: Weekday): Schedule => {
     if (isRecurring) {
-      return new Schedule(ScheduleType.WEEKLY, { weeklyTime: { days: [weekday], recurring: true } });
+      // every monday = 从即将到来的周一起每周重复（具体起始日期 + weekly，与 ed/ew 同一模型，完成后能滚到下一次）
+      return withRepeat(new Schedule(ScheduleType.WEEKLY, { weeklyTime: { days: [weekday], recurring: true } }), 'weekly');
     }
     const d = new Date();
     d.setDate(d.getDate() + ((weekday - d.getDay() + 7) % 7));
@@ -300,6 +301,57 @@ export function nextOccurrence(dateStr: string, repeat: ScheduleRepeat, today: D
     cur.setDate(cur.getDate() + 1);
   }
   return dateStr;
+}
+
+/** 日程的锚点日期（YYYY-MM-DD）：quick 的 date / time 与 range 的开始日；没有返回 null */
+function anchorDate(s: Schedule): string | null {
+  if (s.quickTime?.date) return s.quickTime.date;
+  const raw = s.type === ScheduleType.RANGE ? s.rangeTime?.startDateTime : s.quickTime?.time;
+  const m = raw?.match(/^(\d{4}-\d{2}-\d{2})/);
+  return m ? m[1] : null;
+}
+
+/** 把日程整体平移 days 天（时刻不变；range 的起止一起移） */
+function shiftSchedule(s: Schedule, days: number): Schedule {
+  const shift = (raw: string | undefined): string | undefined => {
+    if (!raw) return raw;
+    const m = raw.match(/^(\d{4}-\d{2}-\d{2})(.*)$/);
+    const d = m && parseDate(m[1]);
+    if (!d) return raw;
+    d.setDate(d.getDate() + days);
+    return formatDate(d) + m![2];
+  };
+  return new Schedule(s.type, {
+    quickTime: s.quickTime ? { date: shift(s.quickTime.date), time: shift(s.quickTime.time) } : undefined,
+    weeklyTime: s.weeklyTime,
+    rangeTime: s.rangeTime ? { startDateTime: shift(s.rangeTime.startDateTime)!, endDateTime: shift(s.rangeTime.endDateTime)! } : undefined,
+    repeat: s.repeat,
+  });
+}
+
+/**
+ * 完成一次重复任务：返回排到「当前这次之后的下一次」的日程（任务保持未完成）。
+ * 不是重复日程返回 null（照常标记完成）。旧存档的单日「every 周几」先转成具体日期 + weekly。
+ */
+export function advanceRepeat(schedule: Schedule | undefined, today: Date = new Date()): { schedule: Schedule; date: string } | null {
+  if (!schedule) return null;
+  let s = schedule;
+  if (s.type === ScheduleType.WEEKLY && s.weeklyTime?.recurring && s.weeklyTime.days?.length === 1 && !s.repeat) {
+    s = withRepeat(s, 'weekly');
+  }
+  if (!s.repeat) return null;
+  const base = anchorDate(s);
+  const baseDate = base ? parseDate(base) : null;
+  if (!base || !baseDate) return null;
+  const current = parseDate(nextOccurrence(base, s.repeat, today))!;
+  const cur = new Date(current.getFullYear(), current.getMonth(), current.getDate() + 1);
+  for (let i = 0; i < 366 * 4; i++, cur.setDate(cur.getDate() + 1)) {
+    if (repeatMatches(cur, baseDate, s.repeat)) {
+      const days = Math.round((cur.getTime() - baseDate.getTime()) / 86_400_000);
+      return { schedule: shiftSchedule(s, days), date: formatDate(cur) };
+    }
+  }
+  return null;
 }
 
 export function isScheduleExpired(schedule: Schedule, now: Date = new Date()): boolean {

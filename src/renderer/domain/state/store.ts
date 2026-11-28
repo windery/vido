@@ -11,7 +11,7 @@ import { Task, TaskState } from '../task';
 import { EditorMode } from '../editor';
 import { StateMachine, deriveTaskState } from '../state-machine';
 import { logger } from '../../utils/logger';
-import { migrateSchedule, withRepeat } from '../../utils/schedule-helper';
+import { migrateSchedule, withRepeat, advanceRepeat } from '../../utils/schedule-helper';
 import { Schedule, ScheduleRepeat, ScheduleType } from '../schedule';
 import { getCurrentDate, formatDate, parseDate } from '../../utils/date-formatter';
 import { collectTasksInRange, calendarGridCells } from '../../utils/calendar';
@@ -481,7 +481,16 @@ export class Store {
     this.syncSelection();
     logger.info('Store', 'delete task', { id, title });
   }
+  /** Space：普通任务切换完成；未完成的重复任务则「完成这一次」——日程排到下一次出现、任务保持未完成（u 可撤销） */
   toggleTaskCompletion(): void {
+    const sel = this.manager.list.selected;
+    const next = sel && !sel.completed ? advanceRepeat(sel.schedule) : null;
+    if (sel && next) {
+      this.mutate(() => this.manager.updateTaskProperty(sel.id, 'schedule', next.schedule));
+      this.setFlashMessage(t('flash.repeatNext', { date: next.date }));
+      logger.info('Store', 'complete repeat', { id: sel.id, next: next.date });
+      return;
+    }
     this.mutate(() => this.manager.toggleTaskCompletion());
     const task = this.manager.list.selected;
     logger.info('Store', 'toggle complete', { id: task?.id, completed: task?.completed });
