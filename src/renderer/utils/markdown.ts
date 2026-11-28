@@ -57,7 +57,7 @@ const ALLOWED_TAGS = new Set([
 ]);
 /** 各标签允许保留的属性（其余属性全部移除，含所有 on* 事件、style、src 等） */
 const ALLOWED_ATTRS: Record<string, string[]> = {
-    A: ['href', 'title'],
+    A: ['href', 'title'], // rel/target 由净化器统一设置，不保留输入值
     INPUT: ['type', 'checked', 'disabled'],
     TH: ['align'],
     TD: ['align'],
@@ -115,7 +115,11 @@ function sanitizeChildren(parent: ParentNode): void {
         if (tag === 'A') {
             const href = el.getAttribute('href');
             if (href !== null && !isSafeHref(href)) el.removeAttribute('href');
-            if (el.hasAttribute('href')) el.setAttribute('rel', 'noopener noreferrer');
+            if (el.hasAttribute('href')) {
+                el.setAttribute('rel', 'noopener noreferrer');
+                // 走新窗口事件：主进程把 https 交给系统浏览器（主窗口自身的导航一律被拦截）
+                if (/^https?:/i.test(el.getAttribute('href') || '')) el.setAttribute('target', '_blank');
+            }
         }
         if (tag === 'INPUT') {
             if (el.getAttribute('type') !== 'checkbox') {

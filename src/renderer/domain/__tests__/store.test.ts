@@ -1927,3 +1927,51 @@ describe('Store — Space 完成重复任务：排到下一次而不是整串完
     expect(store.manager.list.items[0].completed).toBe(true);
   });
 });
+
+describe('Store — 审查第 2 轮回归', () => {
+  function abStore(): Store {
+    const store = new Store();
+    const a = new Task(1); a.title = 'Alpha'; a.selected = true; a.status = TaskState.SELECTED;
+    const b = new Task(2); b.title = 'Beta';
+    store.manager = new TaskListManager(new TaskList([a, b]), 3);
+    store.syncSelection();
+    return store;
+  }
+  const ids = (s: Store) => s.manager.list.items.map((t) => t.id);
+
+  it('dd → u → 改名成别的再改回 Alpha → Esc → Ctrl-R：仍能重做删除（只剩 Beta）', () => {
+    const s = abStore();
+    s.deleteSelectedTask();
+    s.undo();
+    s.transition('Enter');
+    s.startTitleEditing();
+    s.updateTaskProperty(1, 'title', 'Something');
+    s.updateTaskProperty(1, 'title', 'Alpha');
+    s.transition('Escape');
+    s.finishTitleEditing(true);
+    s.redo();
+    expect(ids(s)).toEqual([2]);
+  });
+
+  it('搜索 /Alpha 中把它改名为 Delta 并提交：选中项落回可见集，Space 不推进看不见的 Delta', () => {
+    const s = abStore();
+    s.updateTaskProperty(1, 'schedule', createSpecificDateTimeSchedule('2026-11-28 09:00:00'));
+    s.setScheduleRepeat(1, 'daily' as any);
+    const before = JSON.stringify(s.manager.list.items[0].schedule);
+    s.state.lastlineContent = '/Alpha';
+    s.applySearch();
+    s.transition('Enter');
+    s.startTitleEditing();
+    s.updateTaskProperty(1, 'title', 'Delta');
+    expect(s.visibleTasks().map((t) => t.id)).toEqual([1]); // 改名途中不再匹配，行也不能消失（否则打不完字）
+    s.transition('Enter');
+    s.finishTitleEditing(false);
+    expect(s.visibleTasks()).toHaveLength(0);
+    expect(s.manager.list.selected).toBeNull();
+    s.toggleTaskCompletion();
+    s.toggleFlag();
+    const delta = s.manager.list.items.find((t) => t.id === 1)!;
+    expect(JSON.stringify(delta.schedule)).toBe(before);
+    expect(delta.flagged).toBe(false);
+  });
+});

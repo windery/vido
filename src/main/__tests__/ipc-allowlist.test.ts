@@ -35,6 +35,12 @@ describe('IPC 白名单', () => {
     for (const m of src.matchAll(/ipcRenderer\.send\('([^']+)'/g)) expect(send.has(m[1]), m[1]).toBe(true);
   });
 
+  it('拦截导航的日志只记协议，不写完整 URL（可能带凭证/签名）', () => {
+    const block = mainIndex.slice(mainIndex.indexOf('const blockForeignNavigation'), mainIndex.indexOf("win.webContents.on('will-navigate'"));
+    expect(block).toContain('{ protocol }');
+    expect(block).not.toMatch(/\{ url \}|url=/);
+  });
+
   it('不暴露 open-win（会开 nodeIntegration + 关 contextIsolation 的窗口）', () => {
     expect(mainIndex).not.toContain("'open-win'");
     expect(setOf('INVOKE_CHANNELS').has('open-win')).toBe(false);

@@ -6,7 +6,7 @@ import * as path from 'node:path';
 
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn() } }));
 // 故障注入：模拟写到一半磁盘满（写临时文件 fd 时抛错）与 rename 失败
-const failures = vi.hoisted(() => ({ write: false, rename: false }));
+const failures = vi.hoisted(() => ({ write: false, rename: false, exist: false }));
 vi.mock('fs', async (importOriginal) => {
   const real = await importOriginal<typeof import('fs')>();
   return {
@@ -17,6 +17,11 @@ vi.mock('fs', async (importOriginal) => {
         throw new Error('ENOSPC: disk full');
       }
       return real.writeFileSync(...args);
+    },
+    openSync: (...args: Parameters<typeof real.openSync>) => {
+      // 模拟随机临时名碰撞：别人恰好已有同名文件，wx 排他创建因此 EEXIST
+      if (failures.exist && args[1] === 'wx') real.writeFileSync(args[0] as string, 'someone-else');
+      return real.openSync(...args);
     },
     renameSync: (...args: Parameters<typeof real.renameSync>) => {
       if (failures.rename) throw new Error('EXDEV: rename failed');
@@ -111,6 +116,49 @@ describe('writeFileAtomic — 原子、排他临时文件、保留链接', () =>
     }
     expect(fs.readFileSync(f, 'utf8')).toBe('old');
     expect(tmpLeft(dir)).toEqual([]);
+  });
+
+  const asRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+
+  it.skipIf(asRoot)('目标文件只读（直接或经符号链接）：拒绝保存，原字节与链接都保留；可写链接照常成功', () => {
+    const dir = fresh();
+    const syncDir = fresh();
+    const target = path.join(syncDir, 'tasks.json');
+    fs.writeFileSync(target, 'readonly-original');
+    fs.chmodSync(target, 0o444);
+    const link = path.join(dir, 'tasks.json');
+    fs.symlinkSync(target, link);
+    expect(() => writeFileAtomic(link, 'new')).toThrow(/EACCES|EPERM/);
+    expect(fs.readFileSync(target, 'utf8')).toBe('readonly-original');
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(tmpLeft(syncDir)).toEqual([]);
+
+    const plain = path.join(dir, 'prefs.json');
+    fs.writeFileSync(plain, 'ro');
+    fs.chmodSync(plain, 0o444);
+    expect(() => writeFileAtomic(plain, 'new')).toThrow(/EACCES|EPERM/);
+    expect(fs.readFileSync(plain, 'utf8')).toBe('ro');
+
+    fs.chmodSync(target, 0o644);
+    writeFileAtomic(link, 'writable-ok');
+    expect(fs.readFileSync(target, 'utf8')).toBe('writable-ok');
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+  });
+
+  it('临时名碰撞（EEXIST）：报错，且不删除那个不属于本次的同名文件', () => {
+    const dir = fresh();
+    const f = path.join(dir, 'tasks.json');
+    fs.writeFileSync(f, 'old');
+    failures.exist = true;
+    try {
+      expect(() => writeFileAtomic(f, 'new')).toThrow(/EEXIST/);
+    } finally {
+      failures.exist = false;
+    }
+    expect(fs.readFileSync(f, 'utf8')).toBe('old');
+    const others = tmpLeft(dir);
+    expect(others).toHaveLength(1);
+    expect(fs.readFileSync(path.join(dir, others[0]), 'utf8')).toBe('someone-else');
   });
 
   it('readThemePref 容错：缺失/损坏都回落 dark', () => {

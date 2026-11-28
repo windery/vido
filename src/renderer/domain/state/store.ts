@@ -6,7 +6,7 @@
 import type { CopyKind } from '../operations/task-crud';
 import { reactive } from 'vue';
 import { TaskListManager } from '../manager/task-list-manager';
-import { TaskList, taskMatchesSearch } from '../entities/task-list';
+import { TaskList, taskMatchesSearch, visibleUnderSearch } from '../entities/task-list';
 import { Task, TaskState } from '../task';
 import { EditorMode } from '../editor';
 import { StateMachine, deriveTaskState } from '../state-machine';
@@ -264,7 +264,12 @@ export class Store {
     const items = this.manager.list.items;
     if (!this.isSearchActive()) return items;
     const term = this.getSearchTerm();
-    return items.filter((t) => taskMatchesSearch(t, term));
+    return items.filter((t) => visibleUnderSearch(t, term));
+  }
+
+  /** 有选中项且它在屏幕上看得见（搜索过滤下才可能看不见） */
+  private isSelectionVisible(): boolean {
+    return this.visibleTasks().some((t) => t.selected);
   }
 
   /** 选中项必须在可见集内：不在则落到可见集第 fallbackIdx 个（越界取末项）；可见集为空则取消选中 */
@@ -279,7 +284,7 @@ export class Store {
   /** 搜索确认：让选中项落在匹配集合内（vido.html 行为：选中第一个匹配；无匹配则不留隐藏的选中项） */
   applySearch(filter?: string): void {
     const term = filter ?? this.getSearchTerm();
-    const visible = this.manager.list.items.filter((t) => taskMatchesSearch(t, term));
+    const visible = this.manager.list.items.filter((t) => visibleUnderSearch(t, term));
     if (visible.length > 0 && !visible.some((t) => t.selected)) {
       this.manager.selectTask(visible[0].id);
       this.syncSelection();
@@ -472,8 +477,8 @@ export class Store {
     const id = task?.id;
     const title = task?.title;
     const visIdx = this.visibleTasks().findIndex((t) => t.selected);
-    // 只删屏幕上看得见的选中项：选中项被搜索隐藏时什么都不做（兜底，正常流程不会出现）
-    if (!task || visIdx < 0) return;
+    // 只删屏幕上看得见的选中项：选中项被搜索隐藏时什么都不做（兜底）
+    if (!task || !this.isSelectionVisible()) return;
     this.mutate(() => {
       this.manager.deleteSelectedTask();
       this.keepSelectionVisible(visIdx); // 搜索态：落到下一个可见匹配，没有了就取消选中
@@ -484,6 +489,7 @@ export class Store {
   /** Space：普通任务切换完成；未完成的重复任务则「完成这一次」——日程排到下一次出现、任务保持未完成（u 可撤销） */
   toggleTaskCompletion(): void {
     const sel = this.manager.list.selected;
+    if (!this.isSelectionVisible()) return; // 被搜索隐藏的选中项不能被 Space 作用到
     const next = sel && !sel.completed ? advanceRepeat(sel.schedule) : null;
     if (sel && next) {
       this.mutate(() => this.manager.updateTaskProperty(sel.id, 'schedule', next.schedule));
@@ -496,6 +502,7 @@ export class Store {
     logger.info('Store', 'toggle complete', { id: task?.id, completed: task?.completed });
   }
   toggleFlag(): void {
+    if (!this.isSelectionVisible()) return;
     this.mutate(() => this.manager.toggleFlag());
     const task = this.manager.list.selected;
     logger.info('Store', 'toggle flag', { id: task?.id, flagged: task?.flagged });
@@ -816,11 +823,12 @@ export class Store {
     this.titleEditOrigin = null;
     const isNewDraft = origin !== null && this.pendingNewTaskId === origin.id;
     if (this.discardEmptyNewTask() || isNewDraft || !origin) return;
-    const task = this.manager.list.items.find((t) => t.id === origin.id);
-    if (!cancel || !task || task.title === origin.title) {
-      this.editCheckpoint = null; // 保存或没改：本次编辑照常留在历史里
+    if (!cancel) {
+      this.editCheckpoint = null; // Enter 保存：本次编辑照常留在历史里
+      this.keepSelectionVisible(); // 搜索中改名后可能不再匹配：选中项落回可见集
       return;
     }
+    // Esc 放弃：按会话整体回到检查点——即使中途改了又改回原标题，中间输入已截断的重做分支也要还原
     if (!this.rollbackToEditCheckpoint()) {
       this.manager.updateTaskProperty(origin.id, 'title', origin.title);
       this.changed();

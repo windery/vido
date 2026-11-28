@@ -14,6 +14,12 @@ export function taskMatchesSearch(t: Task, term: string): boolean {
     || (t.tags || []).some((x) => x.toLowerCase().includes(q));
 }
 
+/** 搜索过滤下是否显示：匹配搜索词，或正在编辑（改名改到不再匹配时，行不能在打字途中消失；
+ *  编辑结束后才按搜索词重新过滤）。列表渲染与 Store 的导航/删除口径共用这一个判定。 */
+export function visibleUnderSearch(t: Task, term: string): boolean {
+  return t.status === TaskState.TITLE_EDITING || t.status === TaskState.CONTENT_EDITING || taskMatchesSearch(t, term);
+}
+
 export class TaskList {
   constructor(readonly items: Task[]) {}
 

@@ -42,6 +42,7 @@ import { ref, nextTick, onMounted, computed, watchEffect } from 'vue';
 import { Task, TaskState } from '../domain/task';
 import { store } from '../domain/state/store';
 import { renderMarkdown } from '../utils/markdown';
+import { blockRowRange } from '../domain/operations/task-crud';
 import { t } from '../i18n';
 
 interface Props {
@@ -127,8 +128,7 @@ const selectionRows = computed<BlockRow[]>(() => {
                 rows.push({ pre: text, sel: '', post: '' });
                 continue;
             }
-            const sc = Math.min(startCol, text.length);
-            const ec = Math.min(endCol + 1, text.length);
+            const [sc, ec] = blockRowRange(text, startCol, endCol); // 与块删除/复制同一组端点
             rows.push({ pre: text.slice(0, sc), sel: text.slice(sc, ec), post: text.slice(ec) });
         }
         return rows;

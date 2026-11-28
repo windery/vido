@@ -107,6 +107,8 @@ describe('renderMarkdown — 输出允许列表净化（深审第 1 轮回归）
     const a = dom('[ok](https://example.com/p) <https://vido.dev> [m](mailto:a@b.c)').querySelectorAll('a');
     expect(Array.from(a).map((x) => x.getAttribute('href'))).toEqual(['https://example.com/p', 'https://vido.dev', 'mailto:a@b.c']);
     expect(a[0].getAttribute('rel')).toBe('noopener noreferrer');
+    expect(a[0].getAttribute('target')).toBe('_blank'); // 走新窗口事件 → 系统浏览器
+    expect(a[2].hasAttribute('target')).toBe(false); // mailto 不开窗
   });
 
   it('图片不生成 <img>（远程图片不自动加载），显示为文字占位', () => {

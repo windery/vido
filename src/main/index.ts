@@ -214,7 +214,14 @@ async function createWindow() {
   const blockForeignNavigation = (event: Electron.Event, url: string) => {
     if (isAppUrl(url, appOrigin)) return;
     event.preventDefault();
-    logger.warn('MainProcess', 'Blocked navigation away from app', { url });
+    // 只记协议：完整 URL 可能带访问凭证/签名，不能写进日志
+    let protocol = 'invalid';
+    try {
+      protocol = new URL(url).protocol;
+    } catch {
+      /* 非法地址 */
+    }
+    logger.warn('MainProcess', 'Blocked navigation away from app', { protocol });
   };
   win.webContents.on('will-navigate', blockForeignNavigation);
   win.webContents.on('will-redirect', blockForeignNavigation);

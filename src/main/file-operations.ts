@@ -46,7 +46,7 @@ export function resolveDataFile(filename: unknown): string {
  * 原子写：同目录随机名临时文件（wx 排他创建，不跟随已存在的同名路径）→ 写入并 fsync → rename 覆盖。
  * - 目标已是符号链接（例如用户把 tasks.json 链到同步盘）：写到链接最终指向的文件并保留链接本身，
  *   与旧版直接写入（跟随链接）的结果一致，不会把链接静默替换成普通文件、让同步目标停在旧版本；
- * - 最终目标不是普通文件（目录、悬空链接等）：拒绝，原数据不动；
+ * - 最终目标不是普通文件（目录、悬空链接等）或当前用户无权写入（只读文件）：拒绝，原数据不动；
  * - 任何一步失败都清理本次临时文件。
  * 断电持久性只保证到「内容已 fsync + rename 原子替换」，不做目录 fsync。
  */
@@ -62,11 +62,16 @@ export function writeFileAtomic(filePath: string, content: string): void {
     const st = fs.statSync(target);
     if (!st.isFile()) throw new Error(`Refusing to overwrite a non-regular file: ${target}`);
     mode = st.mode & 0o777;
+    // 保留目标文件自身的写授权语义：rename 只看目录权限，会绕过只读文件（含链到同步盘的只读目标）。
+    // 以可写方式打开（不截断）实测授权，失败就停止，原文件与链接都不动。
+    fs.closeSync(fs.openSync(target, 'r+'));
   }
   const tmp = path.join(path.dirname(target), `.${path.basename(target)}.${randomBytes(6).toString('hex')}.tmp`);
   let fd: number | undefined;
+  let created = false;
   try {
     fd = fs.openSync(tmp, 'wx', mode);
+    created = true;
     fs.writeFileSync(fd, content, 'utf8');
     fs.fsyncSync(fd);
     fs.closeSync(fd);
@@ -74,10 +79,13 @@ export function writeFileAtomic(filePath: string, content: string): void {
     fs.renameSync(tmp, target);
   } catch (error) {
     if (fd !== undefined) fs.closeSync(fd);
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      /* 临时文件可能尚未创建 */
+    // 只清理本次自己创建的临时文件：wx 碰上同名已存在的项（EEXIST）时那不是我们的，不能删
+    if (created) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        /* 已被 rename 走或不存在 */
+      }
     }
     throw error;
   }

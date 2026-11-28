@@ -140,6 +140,14 @@ export function weeklyStartDate(schedule: Schedule, today: Date = new Date()): s
   return formatDate(d);
 }
 
+/** 旧存档里「周几 + 显式 repeat」叠加的日程换算成「即将到来的那天 + 同一 repeat」；其余原样返回。
+ *  列表显示、日历展开、Space 完成都先经过这里，三处对同一条旧数据的理解一致。 */
+export function normalizeLegacyWeekly(schedule: Schedule, today: Date = new Date()): Schedule {
+  if (schedule.type !== ScheduleType.WEEKLY || !schedule.repeat) return schedule;
+  const start = weeklyStartDate(schedule, today);
+  return start ? new Schedule(ScheduleType.QUICK, { quickTime: { date: start }, repeat: schedule.repeat }) : schedule;
+}
+
 /** 给 Schedule 加上 repeat，统一成「具体起始日期 + 重复规则」：
  *  周几日程先落到即将到来的那天（周几规则和 repeat 叠在一起时，列表、日历、存档各自理解不一致）；无日期时用今天兜底 */
 export function withRepeat(schedule: Schedule, repeat: ScheduleRepeat): Schedule {
@@ -335,7 +343,7 @@ function shiftSchedule(s: Schedule, days: number): Schedule {
  */
 export function advanceRepeat(schedule: Schedule | undefined, today: Date = new Date()): { schedule: Schedule; date: string } | null {
   if (!schedule) return null;
-  let s = schedule;
+  let s = normalizeLegacyWeekly(schedule, today);
   if (s.type === ScheduleType.WEEKLY && s.weeklyTime?.recurring && s.weeklyTime.days?.length === 1 && !s.repeat) {
     s = withRepeat(s, 'weekly');
   }
@@ -479,10 +487,11 @@ function dayDiff(dateStr: string, today: Date): number | null {
  * 状态：today=今天 / overdue=过期 / upcoming=未来7天内 / normal=其他
  */
 export function getScheduleDisplay(
-  schedule: Schedule,
+  rawSchedule: Schedule,
   now: Date = new Date()
 ): ScheduleDisplay {
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const schedule = normalizeLegacyWeekly(rawSchedule, today);
 
   // 周类型：每周重复，保持原文案
   if (schedule.type === ScheduleType.WEEKLY) {

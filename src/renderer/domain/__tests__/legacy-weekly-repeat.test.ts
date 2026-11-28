@@ -54,4 +54,30 @@ describe('旧周几日程 + 重复', () => {
     const t = { id: 2, title: 'x', schedule: { type: 'weekly', weeklyTime: { days: [1], recurring: false }, repeat: 'daily' } } as any;
     expect(collectTasksInRange([t], 'week', '2026-12-02').map((d) => d.date)[0]).toBe('2026-11-30');
   });
+
+  it('旧 weekly(days=[周一], recurring=false) 带显式 repeat: daily：列表显示日期而非 Mon；Space → 12-01、仍每天、未完成；u 还原', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 10, 28, 9, 0));
+    disk.files['tasks.json'] = {
+      tasks: [{ id: 1, title: 'standup', content: '', completed: false, flagged: false, tags: [], indent: 0, selected: true,
+        schedule: { type: 'weekly', weeklyTime: { days: [1], recurring: false }, repeat: 'daily' } }],
+      maxId: 1, version: '1.0.0',
+    };
+    const store = new Store();
+    store.manager = (await TaskListManager.load())!;
+    store.manager.selectTask(1);
+    store.syncSelection();
+    expect(getScheduleDisplay(store.manager.list.items[0].schedule!, new Date()).text).toBe('2026-11-30');
+
+    store.toggleTaskCompletion();
+    await store.manager.save();
+    const reloaded = (await TaskListManager.load())!.list.items[0];
+    expect(reloaded.completed).toBe(false);
+    expect(reloaded.schedule?.quickTime?.date).toBe('2026-12-01');
+    expect(reloaded.schedule?.repeat).toBe('daily');
+
+    store.undo();
+    expect(store.manager.list.items[0].schedule?.type).toBe('weekly');
+    expect(store.manager.list.items[0].completed).toBe(false);
+  });
 });

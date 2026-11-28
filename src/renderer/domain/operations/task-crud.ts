@@ -186,7 +186,8 @@ export function moveCursorUp(list: TaskList): TaskList {
   if (line <= 0) return list;
   const content = task.content || '';
   const lines = content.split('\n');
-  const col = Math.min(task.cursorColumn || 0, (lines[line - 1] || '').length);
+  const target = lines[line - 1] || '';
+  const col = snapToCharStart(target, Math.min(task.cursorColumn || 0, target.length)); // 不落在 emoji 中间
   return updateCursor(list, task.id, line - 1, col);
 }
 
@@ -197,7 +198,8 @@ export function moveCursorDown(list: TaskList): TaskList {
   const lines = content.split('\n');
   const line = task.cursorLine || 0;
   if (line >= lines.length - 1) return list;
-  const col = Math.min(task.cursorColumn || 0, (lines[line + 1] || '').length);
+  const target = lines[line + 1] || '';
+  const col = snapToCharStart(target, Math.min(task.cursorColumn || 0, target.length)); // 不落在 emoji 中间
   return updateCursor(list, task.id, line + 1, col);
 }
 
@@ -387,7 +389,13 @@ function linesOf(task: Task): string[] {
   return (task.content || '').split('\n');
 }
 function setLines(list: TaskList, task: Task, lines: string[]): TaskList {
-  return updateProperty(list, task.id, 'content', lines.join('\n'));
+  return updateProperty(list, task.id, 'content', dropLoneSurrogates(lines.join('\n')));
+}
+
+/** 兜底：去掉孤立的代理项（半个 emoji），保证存盘的内容永远是合法文本。
+ *  正常路径都按字符边界操作，这里只防漏网之鱼；新增内容编辑入口必须经 setLines 或本函数。 */
+export function dropLoneSurrogates(s: string): string {
+  return s.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '');
 }
 
 /** vim x：删光标处字符；行尾则连接下一行（删换行符） */
@@ -693,6 +701,15 @@ export interface BlockSelection {
   endCol: number; // 含
 }
 
+/** 块选在某一行上的 [起, 止) 列：起点归一到字符起点、止点扩到字符末尾（不劈开代理对）。
+ *  复制、删除与 TaskContent 的高亮覆盖层共用这一处，显示与操作永远一致。 */
+export function blockRowRange(text: string, startCol: number, endCol: number): [number, number] {
+  const sc = snapToCharStart(text, Math.min(startCol, text.length));
+  let ec = Math.min(endCol + 1, text.length);
+  if (ec < text.length && snapToCharStart(text, ec) !== ec) ec++;
+  return [sc, Math.max(sc, ec)];
+}
+
 /** 可视块选区：锚点（Ctrl+V 按下时光标）与当前光标围成的矩形；行序/列序自动取 min/max */
 export function getBlockSelection(
   list: TaskList,
@@ -711,7 +728,8 @@ export function getBlockSelection(
   const parts: string[] = [];
   for (let i = startLine; i <= endLine; i++) {
     const t = lines[i] ?? '';
-    parts.push(t.slice(startCol, Math.min(endCol + 1, t.length)));
+    const [sc, ec] = blockRowRange(t, startCol, endCol);
+    parts.push(t.slice(sc, ec));
   }
   return { text: parts.join('\n'), startLine, endLine, startCol, endCol };
 }
@@ -725,7 +743,8 @@ export function deleteBlock(list: TaskList, anchorLine: number, anchorCol: numbe
   for (let i = sel.startLine; i <= sel.endLine && i < lines.length; i++) {
     const t = lines[i] ?? '';
     if (sel.startCol < t.length) {
-      lines[i] = t.slice(0, sel.startCol) + t.slice(Math.min(sel.endCol + 1, t.length));
+      const [sc, ec] = blockRowRange(t, sel.startCol, sel.endCol);
+      lines[i] = t.slice(0, sc) + t.slice(ec);
     }
   }
   return updateCursor(setLines(list, task, lines), task.id, sel.startLine, sel.startCol);
@@ -781,8 +800,10 @@ export function getCharSelection(
   const anchorOff = Math.min(lineOffsets[anchorLine] + anchorCol, content.length);
   const curLine = task.cursorLine || 0;
   const curOff = Math.min(lineOffsets[curLine] + (task.cursorColumn || 0), content.length);
-  const startOff = Math.min(anchorOff, curOff);
-  const endOff = Math.max(anchorOff, curOff);
+  // 端点归一到字符起点：选区边界绝不落在代理对中间
+  const snapOff = (off: number): number => snapToCharStart(content, off);
+  const startOff = snapOff(Math.min(anchorOff, curOff));
+  const endOff = snapOff(Math.max(anchorOff, curOff));
   const toLineCol = (off: number): { line: number; col: number } => {
     for (let i = 1; i < lineOffsets.length; i++) {
       if (off < lineOffsets[i]) return { line: i - 1, col: off - lineOffsets[i - 1] };
@@ -808,7 +829,7 @@ export function deleteCharSelection(list: TaskList, anchorLine: number, anchorCo
   const task = list.selected;
   if (!sel || !task) return list;
   const content = task.content || '';
-  const newContent = content.slice(0, sel.startOff) + content.slice(sel.endOff);
+  const newContent = dropLoneSurrogates(content.slice(0, sel.startOff) + content.slice(sel.endOff));
   return updateCursor(updateProperty(list, task.id, 'content', newContent), task.id, sel.startLine, sel.startCol);
 }
 
