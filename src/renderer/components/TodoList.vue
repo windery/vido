@@ -25,7 +25,7 @@
                         :search-term="searchTerm"
                         @title-input="handleTitleInput" @cursor-update="handleCursorUpdate"
                         @content-keydown="handleContentKeydown" @content-input="handleContentInput"
-                        @textarea-ref="registerTextareaRef" />
+                        @textarea-ref="registerTextareaRef" @content-geometry="handleContentGeometry" />
                 </div>
             </div>
         </div>
@@ -33,13 +33,15 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, computed, watchEffect, ref, watch } from 'vue';
+import { nextTick, onMounted, onUnmounted, onBeforeUnmount, computed, watchEffect, ref, watch } from 'vue';
 import { Task, TaskState } from '../domain/task';
 import { useTaskState } from '../composables/use-task-state';
 import { getKeyboardManager } from '../domain/keyboard/keyboard-manager';
 import { computeGroupBox } from '../utils/group-box';
 import { logger } from '../utils/logger';
 import { store } from '../domain/state/store';
+import { positionToOffset } from '../domain/operations/content-buffer';
+import { contentScrollTop, type ContentGeometry, type ContentScrollMode } from '../utils/content-geometry';
 
 // Components
 import VimHeader from './VimHeader.vue';
@@ -52,9 +54,7 @@ const {
     selectedTask,
     filteredTasks,
     isSearching,
-    lastlineContent,
-    updateCursorPosition,
-    updateContentWithCursor
+    lastlineContent
 } = useTaskState();
 
 const completedTasksCount = computed(() => {
@@ -126,39 +126,13 @@ const searchTerm = computed(() => {
 // 用于存储多个内容编辑textarea的refs
 const contentEditRefs = ref<Map<number, HTMLTextAreaElement>>(new Map());
 
-// Force reactivity for cursor position changes
-const cursorTracker = computed(() => {
+// Only synchronize the DOM caret for command movement; native INSERT owns its selection.
+watch(() => [selectedTask.value?.id, selectedTask.value?.status, selectedTask.value?.cursorLine, selectedTask.value?.cursorColumn], () => {
     const task = selectedTask.value;
-    if (task && task.status === TaskState.CONTENT_NAVIGATION) {
-        const line = task.cursorLine ?? 0;
-        const column = task.cursorColumn ?? 0;
-        return `${task.id}-${line}-${column}`;
-    }
-    return '';
-});
-
-// Watch for cursor changes to update cursor display
-watchEffect(() => {
-    void cursorTracker.value;
-
-    const task = selectedTask.value;
-    // 只在有选中任务时才记录日志，避免初始化时的undefined日志
-    if (task && task.status === TaskState.CONTENT_NAVIGATION) {
-        if (task.cursorLine !== undefined && task.cursorColumn !== undefined) {
-            // 找到对应的textarea并更新光标
-            nextTick(() => {
-                const textarea = contentEditRefs.value.get(task.id);
-                if (textarea) {
-                    updateContentWithCursorLocal(textarea, task);
-                    logger.debug('TodoListRefactored', `Updated cursor for task ${task.id} at line ${task.cursorLine}, column ${task.cursorColumn}`);
-                } else {
-                    logger.warn('TodoListRefactored', `No textarea found for task ${task.id}`);
-                }
-            });
-        } else {
-            logger.warn('TodoListRefactored', `Task ${task.id} has undefined cursor position`);
-        }
-    }
+    if (task?.status === TaskState.CONTENT_NAVIGATION) nextTick(() => {
+        const ta = contentEditRefs.value.get(task.id);
+        if (ta) updateContentWithCursorLocal(ta, task);
+    });
 });
 
 const handleTitleInput = (value: string, task: Task) => {
@@ -167,86 +141,58 @@ const handleTitleInput = (value: string, task: Task) => {
     taskState.taskDataManager.updateTaskProperty(task.id, 'title', value);
 };
 
-const handleContentInput = (value: string, task: Task) => {
-    // 导航态禁止内容修改：若 DOM 被意外改动（IME/粘贴等绕过 keydown 的路径），回滚为原始内容
-    if (task.status === TaskState.CONTENT_NAVIGATION) {
-        const ta = contentEditRefs.value.get(task.id);
-        if (ta && ta.value !== task.content) {
-            ta.value = task.content;
-        }
-        return;
-    }
-    const taskState = useTaskState();
-    taskState.taskDataManager.updateTaskProperty(task.id, 'content', value);
+const handleContentInput = (value: string, task: Task, offset: number) => {
+    if (task.status !== TaskState.CONTENT_EDITING) return;
+    store.updateContentInput(task.id, value, offset);
 };
 
 const handleCursorUpdate = (event: Event, task: Task) => {
-    // 只在编辑模式下更新光标位置
-    if (task.status === TaskState.CONTENT_EDITING) {
-        const textarea = event.target as HTMLTextAreaElement;
-        const cursorPosition = textarea.selectionStart;
-        const content = textarea.value;
-        const lines = content.split('\n');
-
-        let line = 0;
-        let column = 0;
-        let charCount = 0;
-
-        for (let i = 0; i < lines.length; i++) {
-            const lineLength = lines[i].length + 1; // +1 for newline
-            if (charCount + lineLength > cursorPosition) {
-                line = i;
-                column = cursorPosition - charCount;
-                break;
-            }
-            charCount += lineLength;
-        }
-
-        // 更新光标位置到状态管理器
-        updateCursorPosition(line, column);
+    if (task.status === TaskState.CONTENT_EDITING && !store.state.contentComposing) {
+        store.updateContentCursor(task.id, (event.target as HTMLTextAreaElement).selectionStart);
     }
 };
 
 const handleContentKeydown = (event: KeyboardEvent, task: Task) => {
-    // 在内容导航模式下，阻止所有文本输入
-    if (task.status === TaskState.CONTENT_NAVIGATION) {
-        // 允许的导航键
-        const allowedKeys = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown'];
-
-        // 非导航键一律阻止默认行为（含 meta/ctrl 组合，堵住 Cmd+V 粘贴、Cmd+A 全选等绕过输入的路径）
-        if (!allowedKeys.includes(event.key)) {
-            event.preventDefault();
-        }
-    }
+    if (task.status === TaskState.CONTENT_NAVIGATION) event.preventDefault();
 };
 
 const updateContentWithCursorLocal = (textarea: HTMLTextAreaElement, task: Task) => {
-    if (task.cursorLine === undefined || task.cursorColumn === undefined) {
-        logger.warn('TodoListRefactored', `updateContentWithCursor: missing cursor position for task ${task.id}`);
-        return;
-    }
-
-    const lines = (task.content || '').split('\n');
-    // 确保光标行存在
-    while (lines.length <= task.cursorLine) {
-        lines.push('');
-    }
-
-    // 计算光标行的行首偏移（字符位置）
-    let offset = 0;
-    for (let i = 0; i < task.cursorLine; i++) {
-        offset += lines[i].length + 1; // +1 for newline
-    }
-    const lineText = lines[task.cursorLine] || '';
-    const col = Math.min(task.cursorColumn, lineText.length);
-
-    // 导航/编辑统一用折叠光标：导航模式下 caret-shape: block 显示原生闪烁块光标
-    textarea.setSelectionRange(offset + col, offset + col);
+    const offset = positionToOffset(task.content, { line: task.cursorLine, column: task.cursorColumn });
+    textarea.setSelectionRange(offset, offset);
 };
+
+// Store coordinates within the sole scroll container, so explicit z commands remain
+// correct after previous scrolling without requiring a second DOM measurement.
+let currentContentGeometry: ContentGeometry | null = null;
+let contentAlignment: { anchor: string; mode: ContentScrollMode } | null = null;
+function contentAnchor(): string {
+    const task = selectedTask.value;
+    return JSON.stringify([task?.id, task?.cursorLine, task?.cursorColumn, task?.content]);
+}
+function handleContentGeometry(geometry: ContentGeometry) {
+    const container = contentRef.value;
+    if (!container || selectedTask.value?.id !== geometry.taskId
+        || ![TaskState.CONTENT_NAVIGATION, TaskState.CONTENT_EDITING].includes(selectedTask.value.status)) return;
+    const top = container.getBoundingClientRect().top + container.clientTop;
+    currentContentGeometry = { ...geometry, top: geometry.top - top + container.scrollTop, bottom: geometry.bottom - top + container.scrollTop };
+    applyContentScroll(contentAlignment?.anchor === contentAnchor() ? contentAlignment.mode : 'nearest');
+    measureGroup();
+}
+function scrollContent(mode: ContentScrollMode = 'nearest') {
+    contentAlignment = { anchor: contentAnchor(), mode };
+    applyContentScroll(mode);
+}
+function applyContentScroll(mode: ContentScrollMode) {
+    const container = contentRef.value;
+    const geometry = currentContentGeometry;
+    if (!container || !geometry || geometry.taskId !== selectedTask.value?.id) return;
+    container.scrollTop = contentScrollTop(container.scrollTop, container.clientHeight, container.scrollHeight,
+        geometry.top, geometry.bottom, geometry.lineHeight, mode);
+}
 
 const scrollToTask = (taskId: number, mode?: string) => {
     nextTick(() => {
-        const taskElement = document.querySelector(`[data-task-id="${taskId}"]`);
+        const taskElement = contentRef.value?.querySelector(`[data-task-id="${taskId}"] .task-line`);
         if (taskElement) {
             // 内容区零动画瞬时展开/收起；用 block 模式控制定位：
             // nearest 只做最小滚动（行不可见时才滚）、center/top/bottom 供 zz/zt/zb
@@ -288,64 +234,28 @@ const pageScroll = (dir: number, factor: number) => {
     }
 };
 
-// 监听selectedTask变化，处理状态转换
-watch(selectedTask, (newTask, oldTask) => {
-    // 如果选中的任务发生变化，滚动到新任务
-    if (newTask && newTask.id !== oldTask?.id && newTask.id) {
-        scrollToTask(newTask.id);
+// Focus only at an entry boundary; content mutations must not refocus or scroll a task.
+watch(() => [selectedTask.value?.id, selectedTask.value?.status] as const, ([id, status], oldValue) => {
+    const [oldId, oldStatus] = oldValue || [undefined, undefined];
+    const inContent = status === TaskState.CONTENT_NAVIGATION || status === TaskState.CONTENT_EDITING;
+    const wasContent = oldStatus === TaskState.CONTENT_NAVIGATION || oldStatus === TaskState.CONTENT_EDITING;
+    if (id === undefined) return;
+    if (inContent && (id !== oldId || status !== oldStatus)) nextTick(() => {
+        const task = selectedTask.value;
+        const ta = contentEditRefs.value.get(id);
+        if (task && ta) {
+            store.updateContentCursor(id, positionToOffset(task.content, { line: task.cursorLine, column: task.cursorColumn }));
+            updateContentWithCursorLocal(ta, task);
+            if (id !== oldId || !wasContent) ta.focus({ preventScroll: true });
+        }
+    });
+    else if (!inContent && (id !== oldId || wasContent)) {
+        if (oldId !== undefined) contentEditRefs.value.get(oldId)?.blur();
+        currentContentGeometry = null;
+        contentAlignment = null;
+        scrollToTask(id);
     }
-
-    // 处理不同状态的转换
-    if (newTask && newTask.status === TaskState.CONTENT_NAVIGATION) {
-        nextTick(() => {
-            logger.debug('TodoListRefactored', 'focus on task, start content navigation', { taskId: newTask.id });
-
-            // 使用更长的延迟确保DOM完全渲染
-            setTimeout(() => {
-                // 先尝试从refs获取textarea
-                let contentTextarea = contentEditRefs.value.get(newTask.id);
-
-                // 如果refs中没有，尝试从DOM查找
-                if (!contentTextarea) {
-                    const textareaElement = document.querySelector(`[data-task-id="${newTask.id}"] .content-editor`);
-                    if (textareaElement instanceof HTMLTextAreaElement) {
-                        contentTextarea = textareaElement;
-                        // 更新refs
-                        contentEditRefs.value.set(newTask.id, contentTextarea);
-                    }
-                }
-
-                if (contentTextarea) {
-                    // 确保textarea可见
-                    contentTextarea.style.display = 'block';
-                    contentTextarea.style.visibility = 'visible';
-
-                    // 先调整高度
-                    contentTextarea.style.height = 'auto';
-                    contentTextarea.style.height = `${contentTextarea.scrollHeight}px`;
-
-                    // 设置焦点
-                    contentTextarea.focus();
-
-                    // 在内容导航模式下显示光标
-                    if (newTask.cursorLine !== undefined && newTask.cursorColumn !== undefined) {
-                        updateContentWithCursor(newTask.id);
-                    } else {
-                        // 设置默认光标位置
-                        newTask.cursorLine = 0;
-                        newTask.cursorColumn = 0;
-                        updateContentWithCursor(newTask.id);
-                    }
-                } else {
-                    logger.error('TodoListRefactored', 'Could not find textarea for task', newTask.id);
-                }
-
-                // 确保内容区域也在可见范围内
-                scrollToTask(newTask.id);
-            }, 10); // 减少延迟到10ms，提高响应速度
-        });
-    }
-}, { deep: true });
+}, { immediate: true });
 
 // 注册 textarea 引用的方法
 const registerTextareaRef = (taskId: number, textarea: HTMLTextAreaElement | null) => {
@@ -368,31 +278,17 @@ onMounted(() => {
         pageScroll(dir, factor);
     });
 
-    // 监听保存光标位置事件
-    document.addEventListener('save-cursor-position', (event: any) => {
-        const taskId = event.detail.taskId;
-        const task = filteredTasks.value.find((t: Task) => t.id === taskId);
-        const textarea = contentEditRefs.value.get(taskId);
-        if (task && textarea) {
-            // 计算行列
-            const cursorPosition = textarea.selectionStart;
-            const content = textarea.value;
-            const lines = content.split('\n');
-            let line = 0, column = 0, charCount = 0;
-            for (let i = 0; i < lines.length; i++) {
-                const lineLength = lines[i].length + 1;
-                if (charCount + lineLength > cursorPosition) {
-                    line = i;
-                    column = cursorPosition - charCount;
-                    break;
-                }
-                charCount += lineLength;
-            }
-            task.cursorLine = line;
-            task.cursorColumn = column;
-            logger.debug('TodoListRefactored', `Saved cursor position for task ${taskId}`, { line, column });
-        }
+    km.setContentScrollCallback(scrollContent);
+    km.setContentPageCallback(dir => {
+        const height = contentRef.value?.clientHeight || 22;
+        store.moveContentCursor(dir > 0 ? 'j' : 'k', Math.max(1, Math.floor(height / 22 / 2)));
     });
+});
+onBeforeUnmount(() => {
+    contentRef.value?.removeEventListener('scroll', measureGroup);
+    const km = getKeyboardManager();
+    km.setContentScrollCallback(() => {});
+    km.setContentPageCallback(() => {});
 });
 </script>
 

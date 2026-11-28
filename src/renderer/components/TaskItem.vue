@@ -4,6 +4,7 @@
         <!-- Task line（整体右移，选中高亮不覆盖缩进轨道） -->
         <div :class="['task-line', {
             'selected': task.selected,
+            'content-active': task.status === TaskState.CONTENT_NAVIGATION || task.status === TaskState.CONTENT_EDITING,
             'completed': task.completed,
             'editing': task.status === TaskState.CONTENT_EDITING || task.status === TaskState.TITLE_EDITING,
             'subtask': (task.indent || 0) > 0,
@@ -34,7 +35,7 @@
         <!-- Task Content Component：常驻挂载，仅当选中有内容时才展示（vim-instant，无动画） -->
         <TaskContent :task="task" @cursor-update="handleCursorUpdate"
             @content-keydown="handleContentKeydown" @content-input="handleContentInput"
-            @textarea-ref="handleTextareaRef" />
+            @textarea-ref="handleTextareaRef" @content-geometry="emit('content-geometry', $event)" />
 
         <!-- 元信息行（内容区之后常驻显示）：标签 #tag + 日程 @date，长内容/多标签也不挤标题行 -->
         <div v-if="(task.tags && task.tags.length) || task.schedule" class="task-meta">
@@ -125,6 +126,7 @@ import { REPEAT_LABEL } from '../domain/schedule';
 import { getScheduleDisplay, getScheduleDisplayText, isScheduleExpired, parseScheduleFromString } from '../utils/schedule-helper';
 import { getCurrentDate } from '../utils/date-formatter';
 import TaskContent from './TaskContent.vue';
+import type { ContentGeometry } from '../utils/content-geometry';
 import { useTaskState } from '../composables/use-task-state';
 import { t } from '../i18n';
 import { useNow } from '../composables/use-now';
@@ -142,7 +144,8 @@ interface Emits {
     (e: 'title-input', value: string, task: Task): void;
     (e: 'cursor-update', event: Event, task: Task): void;
     (e: 'content-keydown', event: KeyboardEvent, task: Task): void;
-    (e: 'content-input', value: string, task: Task): void;
+    (e: 'content-input', value: string, task: Task, offset: number): void;
+    (e: 'content-geometry', geometry: ContentGeometry): void;
     (e: 'textarea-ref', taskId: number, textarea: HTMLTextAreaElement | null): void;
 }
 
@@ -214,8 +217,8 @@ const handleContentKeydown = (event: KeyboardEvent) => {
     emit('content-keydown', event, props.task);
 };
 
-const handleContentInput = (value: string) => {
-    emit('content-input', value, props.task);
+const handleContentInput = (value: string, offset: number) => {
+    emit('content-input', value, props.task, offset);
 };
 
 const handleTextareaRef = (taskId: number, textarea: HTMLTextAreaElement | null) => {
@@ -892,4 +895,8 @@ watchEffect(() => {
     font-size: 11px;
     font-style: italic;
 }
+.task-line.content-active { background: transparent; }
+.task-line.content-active::before { opacity: 0.35; }
+.task-line.content-active .task-title { color: var(--text-2); }
+.task-line.content-active .line-number { color: var(--text-3); }
 </style>

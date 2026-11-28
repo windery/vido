@@ -985,9 +985,9 @@ describe('Store — v/V/Ctrl+V 可视模式', () => {
     const s = makeNavStore('abcd\nx');
     s.startVisual('block'); // 锚点 (0,0)
     s.moveCursorDown(); // (1,0)
-    s.moveCursorRight(); // (1,1) → 块 = 行 0..1 × 列 0..1
+    s.moveContentCursor('l'); // NORMAL 停留在短行最后一个字符；不产生行尾虚拟字符
     s.deleteVisual();
-    expect(cur(s).content).toBe('cd\n');
+    expect(cur(s).content).toBe('bcd\n');
   });
 
   it('V 行可视：x 删除选中整行（yank 入缓冲），光标落首行行首', () => {
@@ -1007,9 +1007,9 @@ describe('Store — v/V/Ctrl+V 可视模式', () => {
     const s = makeNavStore('abcd\nefgh');
     s.moveCursorRight(); // (0,1)
     s.startVisual('char'); // 锚点 (0,1)
-    s.moveCursorDown(); // (1,1)：区间 = 'bcd\ne'（扁平 bcd\nef… 的 [1,6)）
+    s.moveCursorDown(); // (1,1)：字符可视包含两端，区间为 'bcd\nef'
     s.deleteVisual();
-    expect(cur(s).content).toBe('afgh');
+    expect(cur(s).content).toBe('agh');
     expect(s.state.visual.active).toBe(false);
     expect(cur(s).cursorLine).toBe(0);
     expect(cur(s).cursorColumn).toBe(1);
@@ -1020,7 +1020,7 @@ describe('Store — v/V/Ctrl+V 可视模式', () => {
     s.startVisual('line');
     s.moveCursorDown(); // 选中 0..1 行
     s.replaceVisual('X');
-    expect(cur(s).content).toBe('Xcc');
+    expect(cur(s).content).toBe('X\ncc');
     expect(s.state.visual.active).toBe(false);
   });
 

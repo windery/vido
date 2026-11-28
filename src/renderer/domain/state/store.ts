@@ -17,9 +17,18 @@ import { getCurrentDate, formatDate, parseDate } from '../../utils/date-formatte
 import { collectTasksInRange, calendarGridCells } from '../../utils/calendar';
 import { writeSystemClipboard } from '../../utils/clipboard';
 import { t } from '../../i18n';
+import type { ContentCommand } from '../keyboard/content-command';
+import {
+  clampPosition, positionToOffset, offsetToPosition, nextGraphemeOffset,
+  previousGraphemeOffset, resolveMotion, resolveOperatorRange, resolveVisualRange,
+  deleteRange, replaceRange, applySimpleEdit,
+  type Position, type ContentMotion, type ContentSelection,
+} from '../operations/content-buffer';
 
 export interface AppState {
   editorMode: EditorMode;
+  contentCommand: string;
+  contentComposing: boolean;
   taskState: number;
   selectedTaskId?: number;
   cursorPosition?: { line: number; column: number };
@@ -62,6 +71,14 @@ export class Store {
   private history: { before: Task[]; after: Task[]; taskId?: number; session: number }[] = [];
   private historyIndex = -1;
   private editSessionId = 0;
+  private contentChange: {
+    before: Task[]; taskId: number; command?: ContentCommand;
+    insertionBase?: string; insertionOffset?: number;
+  } | null = null;
+  private lastContentChange: { command: ContentCommand; inserted?: string } | null = null;
+  private contentPreferredColumn: number | undefined;
+  private contentPreferredTask: number | undefined;
+  private contentRevision = 0;
   /** 命令/搜索历史（含 : 或 / 前缀，vim 语义：成功执行的才入栈），供 lastline ↑/↓ 浏览 */
   private lastlineHistory: string[] = [];
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -118,6 +135,7 @@ export class Store {
 
   private record(before: Task[]): boolean {
     const after = this.snap();
+    if (this.contentChange) return before.find(t => t.id === this.contentChange!.taskId)?.content !== after.find(t => t.id === this.contentChange!.taskId)?.content;
     if (JSON.stringify(before) === JSON.stringify(after)) return false;
 
     const selected = this.manager.list.selected;
@@ -127,7 +145,7 @@ export class Store {
     const last = this.history[this.historyIndex];
 
     // vim 语义：一次编辑会话内的连续输入合并为一条撤销记录（一次插入 = 一次 u）
-    if (inTextEdit && last && last.taskId === selected.id && last.session === this.editSessionId) {
+    if (inTextEdit && this.historyIndex === this.history.length - 1 && last && last.taskId === selected.id && last.session === this.editSessionId) {
       last.after = after;
       return true;
     }
@@ -158,6 +176,9 @@ export class Store {
     });
     this.manager.list = new TaskList(normalized);
     this.syncSelection();
+    this.syncCursor();
+    this.contentPreferredColumn = undefined;
+    this.contentRevision++;
     // 撤销/重做可能把选中还原到被搜索隐藏的任务上：落回可见集（屏幕上没有的任务不能被 dd/Space 作用到）
     this.keepSelectionVisible();
   }
@@ -181,6 +202,7 @@ export class Store {
   }
 
   undo(): void {
+    this.finishContentChange();
     if (this.historyIndex < 0) return;
     const entry = this.history[this.historyIndex];
     this.historyIndex--;
@@ -192,6 +214,7 @@ export class Store {
   }
 
   redo(): void {
+    this.finishContentChange();
     if (this.historyIndex >= this.history.length - 1) return;
     const entry = this.history[this.historyIndex + 1];
     this.historyIndex++;
@@ -205,6 +228,8 @@ export class Store {
   constructor() {
     this.state = reactive({
       editorMode: EditorMode.COMMAND,
+      contentCommand: '',
+      contentComposing: false,
       taskState: 0,
       selectedTaskId: undefined,
       cursorPosition: undefined,
@@ -371,6 +396,8 @@ export class Store {
   getState(): any {
     return {
       editorMode: this.state.editorMode,
+      contentCommand: this.state.contentCommand,
+      contentComposing: this.state.contentComposing,
       taskState: this.state.taskState,
       // 以 manager 的选中任务为唯一事实来源（create/delete/paste/sort 后 state.selectedTaskId 可能滞后，
       // 滞后值会导致 :schedule/cc/i 等键位作用到错误任务——严重 bug）
@@ -432,6 +459,8 @@ export class Store {
   }
   /** 可视选区绑定当前任务内容，任务移动/退出导航时一并清理 */
   resetVisual(): void {
+    this.contentRevision++;
+    this.state.contentCommand = "";
     if (this.state.visual.active) {
       this.state.visual.active = false;
       this.changed();
@@ -508,6 +537,7 @@ export class Store {
     logger.info('Store', 'toggle flag', { id: task?.id, flagged: task?.flagged });
   }
   updateTaskProperty(id: number, key: string, val: any): void {
+    if (key === 'content') this.contentRevision++;
     this.mutate(() => this.manager.updateTaskProperty(id, key, val));
     logger.info('Store', 'update task', { id, field: key, value: val });
   }
@@ -905,7 +935,7 @@ export class Store {
   /** yank 统一入口：写内部缓冲并尽力写回系统剪贴板（vim clipboard=unnamedplus 语义） */
   private setContentClipboard(text: string, isLine: boolean): void {
     this.contentClipboard = { text, isLine };
-    writeSystemClipboard(text);
+    writeSystemClipboard(isLine ? text + '\n' : text);
   }
 
   // ============ v/V/Ctrl+V 可视模式（字符 / 行 / 块） ============
@@ -929,74 +959,266 @@ export class Store {
     this.changed();
   }
 
-  /** 当前可视选区（按 kind 语义：block 矩形 / line 整行 / char 连续字符），供 yank 与光标定位 */
-  private visualSelection(): { text: string; isLine: boolean; startLine: number; startCol: number } | null {
-    const vb = this.state.visual;
-    if (!vb.active) return null;
-    if (vb.kind === 'block') {
-      const sel = this.manager.blockSelection(vb.anchorLine, vb.anchorCol);
-      return sel ? { text: sel.text, isLine: true, startLine: sel.startLine, startCol: sel.startCol } : null;
-    }
-    if (vb.kind === 'line') {
-      const sel = this.manager.lineSelection(vb.anchorLine);
-      return sel ? { text: sel.text, isLine: true, startLine: sel.startLine, startCol: 0 } : null;
-    }
-    const sel = this.manager.charSelection(vb.anchorLine, vb.anchorCol);
-    return sel ? { text: sel.text, isLine: false, startLine: sel.startLine, startCol: sel.startCol } : null;
+  getContentSelection(): ContentSelection | null {
+    const task = this.manager.list.selected;
+    const v = this.state.visual;
+    if (!task || !v.active) return null;
+    return resolveVisualRange(task.content, { line: v.anchorLine, column: v.anchorCol },
+      this.contentPosition(), v.kind);
   }
 
-  /** y：复制可视选区（内部缓冲 + 系统剪贴板），退出可视模式 */
   copyVisual(): void {
-    const vb = this.state.visual;
-    if (!vb.active) return;
-    const sel = this.visualSelection();
+    const selection = this.getContentSelection();
+    if (!selection) return;
+    this.setContentClipboard(selection.kind === 'line' ? selection.text.replace(/\n$/, '') : selection.text, selection.kind !== 'char');
     this.endVisual();
-    if (!sel) return;
-    this.setContentClipboard(sel.text, sel.isLine);
-    logger.info('Store', 'copy visual', { kind: vb.kind, chars: sel.text.length });
   }
 
-  /** x/d：删除可视选区（内容入内部缓冲 + 系统剪贴板），光标落选区起点，退出可视模式 */
   deleteVisual(): void {
-    const vb = this.state.visual;
-    if (!vb.active) return;
-    const id = this.manager.list.selected?.id;
-    const sel = this.visualSelection();
-    this.mutate(() => {
-      if (vb.kind === 'block') this.manager.deleteBlock(vb.anchorLine, vb.anchorCol);
-      else if (vb.kind === 'line') this.manager.deleteLineSelection(vb.anchorLine);
-      else this.manager.deleteCharSelection(vb.anchorLine, vb.anchorCol);
-    });
+    const selection = this.getContentSelection();
+    const task = this.manager.list.selected;
+    if (!selection || !task) return;
+    this.beginContentChange();
+    this.setContentClipboard(selection.kind === 'line' ? selection.text.replace(/\n$/, '') : selection.text, selection.kind !== 'char');
+    this.applyContentResult(deleteRange(task.content, selection));
     this.endVisual();
-    if (sel) this.setContentClipboard(sel.text, sel.isLine);
-    logger.info('Store', 'delete visual', { taskId: id, kind: vb.kind, chars: sel?.text.length ?? 0 });
+    this.finishContentChange();
   }
 
-  /** c：删除可视选区后进入插入（编辑态转换由 handler 负责） */
-  changeVisual(): void { this.deleteVisual(); }
+  changeVisual(): void {
+    const selection = this.getContentSelection();
+    const task = this.manager.list.selected;
+    if (!selection || !task) return;
+    this.beginContentChange();
+    this.setContentClipboard(selection.kind === 'line' ? selection.text.replace(/\n$/, '') : selection.text, selection.kind !== 'char');
+    const result = deleteRange(task.content, selection);
+    if (selection.kind === 'line') {
+      const lines = task.content.split('\n');
+      lines.splice(selection.startLine, selection.endLine - selection.startLine + 1, '');
+      result.text = lines.join('\n');
+      result.position = { line: selection.startLine, column: 0 };
+    }
+    this.applyContentResult(result, true);
+    this.endVisual();
+    this.prepareContentInsertion();
+    this.transition('i');
+  }
 
-  /** 内部 yank 缓冲访问器（可视模式 p/P 替换时回退用） */
   getContentClipboard(): { text: string; isLine: boolean } | null {
     return this.contentClipboard ? { ...this.contentClipboard } : null;
   }
 
-  /**
-   * 可视模式 p/P（vim 语义：用粘贴文本**替换**选区）：
-   * 按 kind 删除选区（光标落选区起点）→ 在原位字符式粘贴文本；空文本 = 仅删除。
-   * 不把被删选区写入 yank/系统剪贴板（保持原粘贴内容不被打断）。
-   */
   replaceVisual(text: string): void {
-    const vb = this.state.visual;
-    if (!vb.active) return;
-    const id = this.manager.list.selected?.id;
-    this.mutate(() => {
-      if (vb.kind === 'block') this.manager.deleteBlock(vb.anchorLine, vb.anchorCol);
-      else if (vb.kind === 'line') this.manager.deleteLineSelection(vb.anchorLine);
-      else this.manager.deleteCharSelection(vb.anchorLine, vb.anchorCol);
-    });
+    const selection = this.getContentSelection();
+    const task = this.manager.list.selected;
+    if (!selection || !task) return;
+    this.beginContentChange();
+    this.applyContentResult(replaceRange(task.content, selection, text));
     this.endVisual();
-    if (text) this.pasteTextRaw(text, false);
-    logger.info('Store', 'replace visual', { taskId: id, kind: vb.kind, chars: text.length });
+    this.finishContentChange();
+  }
+
+  // ============ 正文命令、事务和输入桥接 ============
+
+  setContentCommand(value: string): void { this.state.contentCommand = value; this.changed(); }
+  setContentComposing(value: boolean): void { this.state.contentComposing = value; this.changed(); }
+
+  private contentPosition(): Position {
+    const task = this.manager.list.selected;
+    return { line: task?.cursorLine ?? 0, column: task?.cursorColumn ?? 0 };
+  }
+
+  updateContentCursor(taskId: number, offset: number): void {
+    const task = this.manager.list.items.find(t => t.id === taskId);
+    if (!task) return;
+    const pos = clampPosition(task.content, offsetToPosition(task.content, offset), task.status === TaskState.CONTENT_EDITING);
+    if (pos.line !== task.cursorLine || pos.column !== task.cursorColumn) this.contentRevision++;
+    this.manager.updateTaskCursor(taskId, pos.line, pos.column);
+    this.syncCursor();
+    this.changed();
+  }
+
+  updateContentInput(taskId: number, value: string, offset: number): void {
+    if (this.state.editorMode !== EditorMode.CONTENT_EDIT || this.manager.list.selected?.id !== taskId) return;
+    if (!this.contentChange) this.beginContentChange();
+    if (value !== this.manager.list.selected.content) this.updateTaskProperty(taskId, 'content', value);
+    this.updateContentCursor(taskId, offset);
+  }
+
+  moveContentCursor(motion: ContentMotion, count = 1, explicitCount = false): void {
+    const task = this.manager.list.selected;
+    if (!task) return;
+    if (this.contentPreferredTask !== task.id) this.contentPreferredColumn = undefined;
+    const result = resolveMotion(task.content, this.contentPosition(), motion, count, this.contentPreferredColumn, explicitCount);
+    this.contentRevision++;
+    this.contentPreferredTask = task.id;
+    this.contentPreferredColumn = result.preferredColumn;
+    this.manager.updateTaskCursor(task.id, result.position.line, result.position.column);
+    this.syncCursor();
+    this.changed();
+  }
+
+  private applyContentResult(result: { text: string; position: Position }, insert = false): void {
+    const task = this.manager.list.selected;
+    if (!task) return;
+    const pos = clampPosition(result.text, result.position, insert);
+    this.mutate(() => {
+      if (task.content !== result.text) {
+        this.manager.updateTaskProperty(task.id, 'content', result.text);
+        this.contentRevision++;
+        logger.info('Store', 'edit content', { taskId: task.id, command: this.contentChange?.command?.kind ?? 'selection-or-paste', chars: result.text.length, line: pos.line, column: pos.column });
+      }
+      this.manager.updateTaskCursor(task.id, pos.line, pos.column);
+    });
+    this.contentPreferredColumn = undefined;
+    this.syncCursor();
+    this.changed();
+  }
+
+  beginContentChange(command?: ContentCommand): void {
+    const task = this.manager.list.selected;
+    if (!task || this.contentChange) return;
+    this.contentChange = { before: this.snap(), taskId: task.id, command };
+    this.editSessionId++;
+  }
+
+  private prepareContentInsertion(): void {
+    const task = this.manager.list.selected;
+    if (!task || !this.contentChange) return;
+    this.contentChange.insertionBase = task.content;
+    this.contentChange.insertionOffset = positionToOffset(task.content, this.contentPosition());
+  }
+
+  finishContentChange(): void {
+    const change = this.contentChange;
+    if (!change) return;
+    this.contentChange = null;
+    const task = this.manager.list.items.find(t => t.id === change.taskId);
+    const original = change.before.find(t => t.id === change.taskId);
+    if (!task || task.content === original?.content) return;
+    this.history.splice(this.historyIndex + 1);
+    this.history.push({ before: change.before, after: this.snap(), taskId: task.id, session: this.editSessionId });
+    if (this.history.length > 100) this.history.shift();
+    this.historyIndex = this.history.length - 1;
+    let inserted: string | undefined;
+    let repeatable = !!change.command;
+    if (change.insertionBase !== undefined && change.insertionOffset !== undefined) {
+      const prefix = change.insertionBase.slice(0, change.insertionOffset);
+      const suffix = change.insertionBase.slice(change.insertionOffset);
+      repeatable = repeatable && task.content.startsWith(prefix) && task.content.endsWith(suffix)
+        && task.content.length >= prefix.length + suffix.length;
+      if (repeatable) inserted = task.content.slice(prefix.length, task.content.length - suffix.length);
+    }
+    this.lastContentChange = repeatable ? { command: change.command!, inserted } : null;
+    if (!repeatable) this.setFlashMessage(t('flash.contentCannotRepeat'));
+    this.changed();
+  }
+
+  repeatContentChange(): void {
+    const previous = this.lastContentChange;
+    if (!previous) { this.setFlashMessage(t('flash.contentCannotRepeat')); return; }
+    this.executeContentCommand(previous.command);
+    if (this.state.editorMode === EditorMode.CONTENT_EDIT) {
+      const task = this.manager.list.selected!;
+      const offset = positionToOffset(task.content, this.contentPosition());
+      const inserted = previous.inserted ?? '';
+      this.updateContentInput(task.id, task.content.slice(0, offset) + inserted + task.content.slice(offset), offset + inserted.length);
+      this.transition('Escape');
+    }
+    this.lastContentChange = previous;
+  }
+
+  executeContentCommand(command: ContentCommand): void {
+    const task = this.manager.list.selected;
+    if (!task) return;
+    switch (command.kind) {
+      case 'move': this.moveContentCursor(command.motion, command.count, command.explicitCount); return;
+      case 'repeat': this.repeatContentChange(); return;
+      case 'undo': for (let n = 0; n < Math.min(command.count, this.history.length); n++) this.undo(); return;
+      case 'redo': for (let n = 0; n < Math.min(command.count, this.history.length); n++) this.redo(); return;
+      case 'visual':
+        if (this.state.visual.active && this.state.visual.kind === command.visualKind) this.endVisual();
+        else this.startVisual(command.visualKind);
+        return;
+      case 'operator': {
+        const selection = resolveOperatorRange(task.content, this.contentPosition(), command.motion, command.count, command.operator, command.explicitCount);
+        this.setContentClipboard(selection.kind === 'line' ? selection.text.replace(/\n$/, '') : selection.text, selection.kind !== 'char');
+        if (command.operator === 'y') return;
+        this.beginContentChange(command);
+        const result = deleteRange(task.content, selection);
+        if (command.operator === 'c' && selection.kind === 'line') {
+          // A line change keeps one empty line for the insertion session.
+          const lines = task.content.split('\n');
+          lines.splice(selection.startLine, selection.endLine - selection.startLine + 1, '');
+          result.text = lines.join('\n');
+          result.position = { line: selection.startLine, column: 0 };
+        }
+        this.applyContentResult(result, command.operator === 'c');
+        if (command.operator === 'c') { this.prepareContentInsertion(); this.transition('i'); }
+        else this.finishContentChange();
+        return;
+      }
+      case 'simple':
+      case 'replace': {
+        this.beginContentChange(command);
+        const key = command.kind === 'replace' ? 'r' : command.key;
+        this.applyContentResult(applySimpleEdit(task.content, this.contentPosition(), key, command.count, command.kind === 'replace' ? command.text : undefined));
+        this.finishContentChange();
+        return;
+      }
+      case 'insert': {
+        this.beginContentChange(command);
+        let text = task.content;
+        let pos = this.contentPosition();
+        const lines = text.split('\n');
+        const line = lines[pos.line] ?? '';
+        if (command.entry === 'a') pos.column = Math.min(line.length, nextGraphemeOffset(line, pos.column));
+        if (command.entry === 'A') pos.column = line.length;
+        if (command.entry === 'I') pos.column = line.search(/\S/) < 0 ? 0 : line.search(/\S/);
+        if (command.entry === 'o' || command.entry === 'O') {
+          const target = pos.line + (command.entry === 'o' ? 1 : 0);
+          lines.splice(target, 0, '');
+          text = lines.join('\n');
+          pos = { line: target, column: 0 };
+        }
+        this.applyContentResult({ text, position: pos }, true);
+        this.prepareContentInsertion();
+        this.transition('i');
+        return;
+      }
+    }
+  }
+
+  /** A clipboard read must not apply to a later task, cursor or buffer revision. */
+  captureContentContext(): string {
+    const task = this.manager.list.selected;
+    return JSON.stringify([task?.id, task?.content, task?.cursorLine, task?.cursorColumn,
+      this.contentRevision, this.state.editorMode, this.state.visual]);
+  }
+
+  pasteContent(text: string, before: boolean, linewise = false): void {
+    const task = this.manager.list.selected;
+    if (!task) return;
+    if (this.state.visual.active) { this.replaceVisual(text); return; }
+    if (!text && !linewise) return;
+    this.beginContentChange();
+    let offset = positionToOffset(task.content, this.contentPosition());
+    const value = text;
+    if (linewise) {
+      const lines = task.content.split('\n');
+      const line = task.cursorLine + (before ? 0 : 1);
+      lines.splice(line, 0, ...text.split('\n'));
+      this.applyContentResult({ text: lines.join('\n'), position: { line, column: 0 } });
+    } else {
+      if (!before) {
+        const line = task.content.split('\n')[task.cursorLine] ?? '';
+        offset += Math.min(line.length, nextGraphemeOffset(line, task.cursorColumn)) - task.cursorColumn;
+      }
+      const content = task.content.slice(0, offset) + value + task.content.slice(offset);
+      const target = before ? offset : previousGraphemeOffset(content, offset + value.length);
+      this.applyContentResult({ text: content, position: offsetToPosition(content, target) });
+    }
+    this.finishContentChange();
   }
 
   // ============ 子任务缩进（tab / Shift+Tab） ============
@@ -1050,12 +1272,21 @@ export class Store {
     logger.info('Store', 'paste task', { newId: selected?.id, fromId, before });
     return true;
   }
-  exitContentNavigation(): void { this.setTaskStatus(TaskState.SELECTED); this.changed(); }
+  exitContentNavigation(): void {
+    if (this.state.editorMode === EditorMode.CONTENT_EDIT) this.transition('Escape');
+    if (this.state.editorMode === EditorMode.CONTENT_NAVIGATION) this.transition('Escape');
+  }
   transition(trigger: string, ctx?: any): any { const r = this._transition(trigger, ctx); this.changed(); return r; }
   _transition(trigger: string, _ctx?: any): any {
     const result = this.sm.transition(trigger);
     if (!result.success) return result;
+    this.contentRevision++;
     const newMode = result.transition!.to;
+    const oldMode = result.transition!.from;
+    if (newMode === EditorMode.CONTENT_EDIT && !this.contentChange) {
+      this.beginContentChange({ kind: 'insert', entry: 'i' });
+      this.prepareContentInsertion();
+    }
     const hasSelected = this.manager.list.selected !== null;
     this.state.editorMode = newMode;
     this.state.taskState = deriveTaskState(newMode, hasSelected);
@@ -1063,6 +1294,22 @@ export class Store {
     if (hasSelected) {
       this.setTaskStatus(deriveTaskState(newMode, hasSelected));
     }
+    if (newMode === EditorMode.CONTENT_NAVIGATION) {
+      const task = this.manager.list.selected;
+      if (task) {
+        let pos = this.contentPosition();
+        if (oldMode === EditorMode.CONTENT_EDIT) {
+          const line = task.content.split('\n')[pos.line] ?? '';
+          pos.column = previousGraphemeOffset(line, pos.column);
+        }
+        pos = clampPosition(task.content, pos);
+        this.manager.updateTaskCursor(task.id, pos.line, pos.column);
+        this.syncCursor();
+      }
+      if (oldMode === EditorMode.CONTENT_EDIT) this.finishContentChange();
+    }
+    if (newMode !== EditorMode.CONTENT_NAVIGATION) this.state.contentCommand = '';
+    if (oldMode === EditorMode.CONTENT_NAVIGATION && newMode === EditorMode.COMMAND) this.contentPreferredColumn = undefined;
     if (trigger === ':' || trigger === '/') {
       this.state.lastlineVisible = true;
       // 触发符写入 lastlineContent：LastLine 输入框据此剥离前缀显示、

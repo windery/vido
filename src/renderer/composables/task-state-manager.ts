@@ -33,6 +33,8 @@ function buildState(): any {
     lastlineContent: store.state.lastlineContent,
     lastlineVisible: store.state.lastlineVisible,
     flashMessage: store.state.flashMessage,
+    contentCommand: store.state.contentCommand,
+    contentComposing: store.state.contentComposing,
     configNavIndex: store.state.configNavIndex,
     visual: store.state.visual,
     dirty: store.state.dirty,

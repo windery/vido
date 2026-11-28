@@ -20,8 +20,9 @@ export const en = {
   mode: {
     // 徽标已显示模式名，中间只放键位提示（不重复「-- X --」）
     titleEdit: '⏎ save',
-    contentEdit: '-- INSERT --',
-    contentNav: 'hjkl move · i insert · v visual · ^V block · p paste · ? help',
+    contentEdit: 'Text input',
+    contentNav: 'hjkl move · i insert · v visual · ? help',
+    contentVisual: 'hjkl select · d delete · y yank · c change · ? help',
     config: '-- CONFIG --',
     // 配置面板键位提示统一在状态栏中间（面板内不放 footer），徽标显示当前 section
     configSchedule: 'j k nav · ⏎ select · x clear · ? help',
@@ -77,6 +78,8 @@ export const en = {
     tasks: 'tasks',
     task: 'task',
     pos: 'Ln {l}, Col {c}',
+    contentContext: 'CONTENT · TASK {n}',
+    pendingCommand: 'Pending content command',
   },
   flash: {
     saved: 'Saved',
@@ -99,6 +102,9 @@ export const en = {
     copied: 'Copied: {title}',
     pasted: 'Pasted: {title}',
     nothingToPaste: 'Nothing to paste · yy copies a task',
+    contentUnsupported: 'Unsupported content command',
+    contentCannotRepeat: 'This change cannot be repeated',
+    contentPasteCancelled: 'Paste cancelled: content context changed',
   },
   help: {
     title: 'Help — Keybindings',
@@ -176,20 +182,21 @@ export const en = {
         ],
       },
       {
-        title: 'CONTENT EDIT MODE',
+        title: 'CONTENT — NORMAL / INSERT / VISUAL',
         scope: 'content',
         commands: [
           { key: 'h j k l', desc: 'Move cursor' },
           { key: 'w / b / e', desc: 'Word forward / back / end' },
           { key: '0 / $', desc: 'Line start / end' },
           { key: 'gg / G', desc: 'First / last line' },
+          { key: '{n}motion', desc: 'Counted movement: 3j, 10w, 5G' },
           { key: 'Enter', desc: 'Move down one line' },
           { key: 'i / a / A / I', desc: 'Insert (cursor / after / line end / line start)' },
           { key: 'o / O', desc: 'New line below / above' },
           { key: 'x / X', desc: 'Delete char under / before cursor' },
-          { key: 'd + motion', desc: 'Delete: dw db de d$ d0 dd dgg dG' },
-          { key: 'c + motion', desc: 'Change (delete + insert): cw cb ce c$ cc' },
-          { key: 'y + motion', desc: 'Copy: yw y$ yy' },
+          { key: 'd / c / y + motion', desc: 'Delete / change / yank: dw, c$, yj, dd, cc, yy' },
+          { key: '{n}op{m}motion', desc: 'Counts multiply: 2d3w deletes 6 words' },
+          { key: 'iw / aw', desc: 'Inner / around word with d/c/y: ciw, daw, yiw' },
           { key: 'p / P', desc: 'Paste after / before (system clipboard first)' },
           { key: 'v / V', desc: 'Visual (char) / visual line mode' },
           { key: 'Ctrl-V', desc: 'Visual block: hjkl/w/0/$/gg/G extend' },
@@ -200,6 +207,14 @@ export const en = {
           { key: '~', desc: 'Swap case' },
           { key: 'J', desc: 'Join line below' },
           { key: 'u / Ctrl-R', desc: 'Undo / redo' },
+          { key: '.', desc: 'Repeat the last change when supported (no count prefix)' },
+          { key: 'zz / zt / zb', desc: 'Place content cursor at viewport center / top / bottom' },
+          { key: 'Ctrl-D / Ctrl-U', desc: 'Move half a content viewport down / up' },
+        ],
+        notes: [
+          'Esc cancels pending keys or a visual selection first; INSERT → content NORMAL → task list.',
+          'Dot repeats supported edits and one continuous insertion; visual edits, paste and interrupted insertion are not repeatable.',
+          'Pending keys stay visible in the status line. Unsupported commands clear the pending sequence without editing.',
         ],
       },
       {
