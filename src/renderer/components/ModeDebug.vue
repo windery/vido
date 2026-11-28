@@ -83,6 +83,7 @@ const configModeText = computed(() => {
 const calendarStatusText = computed(() => {
   if (!calendarVisible.value) return '';
   const g = calendarView.value?.granularity;
+  if (calendarView.value?.dayDetail) return t('mode.calendarDetail');
   if (g === 'week') return t('mode.calendarWeek');
   if (g === 'day') return t('mode.calendarDay');
   return t('mode.calendar');

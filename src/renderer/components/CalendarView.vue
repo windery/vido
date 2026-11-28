@@ -17,8 +17,11 @@
                 <div class="cal-cell-tasks">
                     <div v-for="t in cellTasks(detailDate)" :key="t.id" class="cal-task"
                         :class="{ done: t.completed, selected: detailDate === selectedDate && t.id === selectedTaskId }">
+                        <span v-if="t.priority" class="cal-pri" :class="priClass(t.priority)">{{ priMark(t.priority) }}</span>
+                        <span v-if="cellTime(t)" class="cal-time">◷{{ cellTime(t) }}</span>
                         <span class="cal-task-dot">{{ t.completed ? '✓' : '○' }}</span>
                         <span class="cal-task-title">{{ t.title }}</span>
+                        <span v-if="t.flagged" class="cal-flag">⚑</span>
                     </div>
                     <div v-if="cellTasks(detailDate).length === 0" class="cal-cell-empty">No tasks</div>
                 </div>
@@ -83,6 +86,7 @@ import { TaskPriority } from '../domain/task';
 import { collectTasksInRange, getCalendarRange, weekdayName, calendarGridCells } from '../utils/calendar';
 import { getScheduleTime } from '../utils/schedule-helper';
 import { formatDate, parseDate } from '../utils/date-formatter';
+import { useNow } from '../composables/use-now';
 
 const props = defineProps<{
     tasks: Task[];
@@ -96,7 +100,8 @@ const props = defineProps<{
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-const todayStr = formatDate(new Date());
+const now = useNow();
+const todayStr = computed(() => formatDate(now.value));
 
 const rangeLabel = computed(() => getCalendarRange(props.granularity, props.anchor).label);
 
@@ -384,6 +389,13 @@ watch(
 .cal-time {
     color: var(--text-3);
     font-size: 9px;
+    flex-shrink: 0;
+}
+
+/* 旗标：与列表一致置于行尾、琥珀色 */
+.cal-flag {
+    color: var(--flag);
+    margin-left: auto;
     flex-shrink: 0;
 }
 

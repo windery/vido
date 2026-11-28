@@ -52,7 +52,7 @@ Esc 关闭配置（edit 态先取消回 select，再 Esc 关闭）
 
 **日历视图（g c 进入，默认 month 粒度）**：
 - **月网格只渲染当月实际天数**（1 号对齐其星期列，上/下月日期不占格）；week 视图为 7 列日计划表，不渲染月网格
-- **网格二维移动（vim 语义）**：`h/l` = 左右 ±1 天、`j/k` = 上下 ±7 天；month 移出当月时显示月份翻到目标所在月；week 视图 `j/k` 翻周、`h/l` 周内左右（跨周自动翻周）；day 视图 h/l ±1 天、j/k ±7 天
+- **网格二维移动（vim 语义）**：`h/l` = 左右 ±1 天、`j/k` = 上下 ±7 天；month 移出当月时显示月份翻到目标所在月；week 视图 `j/k` 翻周、`h/l` 周内左右（跨周自动翻周）；day 视图 `h/l` ±1 天、`j/k` 选当天任务；网格内 Enter 打开的当日详情子视图只用 `j/k` 选任务（h/l 不动），底栏提示随之切换
 - **数字跳日期**（类似 tags 数字直达）：month `1-31` 连按 600ms 内累加成多位序号 → 当月第 N 天；week `1-7` → 活跃周第 N 个星期列（1=周日）；编号无效 → 取消日焦点（显示与操作一致）
 - **week 视图 = 7 列日计划表**：只显示活跃周 7 天（周日~周六），每天一列竖排任务（列头=星期几+日期，**跨月周各标自己月份**：8/30、31、9/1…）；j/k 翻周、h/l 周内左右（跨周自动翻周）、`1-7` 数字直达星期列；头部正中范围标签展示该周范围，翻周跨月时随之更新
 - **网格任务格内联标记**：优先级 `!!!`/`!!`/`!`（ANSI 色，与列表一致）+ 日程时刻 `◷10:00`（从日程数据提取，过期日程也显示）；**仅 jkhl/数字移动选中时**高亮日格滚入视口——翻页只改显示，选中与视口都不动
@@ -79,7 +79,7 @@ Esc 关闭配置（edit 态先取消回 select，再 Esc 关闭）
 | 旗标（`f` 切换） | `⚑` | 琥珀 `--flag`，**置于标题行尾**（优先级 → 标题 → ⚑） |
 | 标签 | `#tag` chip | 绿 `--tag`，**内容区下方 meta 行**常驻显示（与日程同行） |
 | 日程 | `◷`（时钟符号，配置面板图标）+ 日期文本 | 灰 `--schedule`，**内容区下方 meta 行**常驻显示（标签同行） |
-| 已完成 | 无符号，**样式区分**：标题删除线 + 行变暗 | 灰 `--text-dim` / 透明度 |
+| 完成状态 | 行首固定列 `○`（未完成）/ `✓`（已完成）；已完成另加标题删除线 + 行变暗 | `○` 灰 / `✓` 绿；行 `--text-dim` / 透明度 |
 | 进度条 | `▰▱` ASCII 块 | 磷光绿 |
 | 选中行 | `›` 标记 + 行号高亮 | `--accent` |
 | 可视块选区（Ctrl+V 内容编辑） | 无文字符号，**半透明磷光绿底 + 1px 绿描边**覆盖层 | `--accent-soft` 底 / `--accent-dim` 描边 |
@@ -96,7 +96,7 @@ Esc 关闭配置（edit 态先取消回 select，再 Esc 关闭）
 
 ### Prerequisites
 
-- **Node.js >= 20** (tested on v22, v24). Use a version manager — **never** install Node via Homebrew (icu4c linking breaks on upgrade).
+- **Node.js >= 20** (tested on v22, v24；Node 26 下 electron@29 的安装脚本解压会静默失败，启动报 `Electron failed to install correctly`). Use a version manager — **never** install Node via Homebrew (icu4c linking breaks on upgrade).
   ```bash
   # Recommended: fnm (Fast Node Manager)
   curl -fsSL https://fnm.vercel.app/install | bash

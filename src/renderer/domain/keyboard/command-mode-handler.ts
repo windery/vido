@@ -465,13 +465,14 @@ export class CommandModeHandler implements ModeHandler {
         if (inDetail) taskDataManager.moveCalendarDaySelection(-1);
         else taskDataManager.moveCalendarDirection('up');
         return true;
+      // h/l：网格内左右移动；day 粒度 ±1 天；网格内 Enter 打开的当日详情子视图中不动（j/k 选任务）
       case 'h':
         event.preventDefault();
-        if (!inDetail) taskDataManager.moveCalendarDirection('left');
+        if (!cv?.dayDetail) taskDataManager.moveCalendarDirection('left');
         return true;
       case 'l':
         event.preventDefault();
-        if (!inDetail) taskDataManager.moveCalendarDirection('right');
+        if (!cv?.dayDetail) taskDataManager.moveCalendarDirection('right');
         return true;
       case 'Escape':
         event.preventDefault();

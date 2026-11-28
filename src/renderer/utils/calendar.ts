@@ -29,8 +29,22 @@ export function scheduleDate(task: Task): string | null {
     case ScheduleType.RANGE:
       return pick(s.rangeTime?.startDateTime);
     default:
-      return null; // WEEKLY：每周重复，不入日历
+      return null; // WEEKLY：无主日期，重复日期由 weeklyDates 展开
   }
+}
+
+/** 每周重复（`:schedule every monday`）在 [start, end] 内的出现日期；非重复的周几日程无锚定日期，不入日历 */
+export function weeklyDates(task: Task, startStr: string, endStr: string): string[] {
+  const wt = task.schedule?.type === ScheduleType.WEEKLY ? task.schedule.weeklyTime : undefined;
+  if (!wt?.recurring || !wt.days?.length) return [];
+  const out: string[] = [];
+  const cur = parseDate(startStr)!;
+  const end = parseDate(endStr)!;
+  while (cur <= end) {
+    if (wt.days.includes(cur.getDay())) out.push(formatDate(cur));
+    cur.setDate(cur.getDate() + 1);
+  }
+  return out;
 }
 
 /** repeat 展开：任务主日期在 [start, end] 内的所有出现日期（含 repeat 扩展） */
@@ -96,8 +110,8 @@ export function collectTasksInRange(
   const map = new Map<string, Task[]>();
   for (const t of tasks) {
     const dateStr = scheduleDate(t);
-    if (!dateStr) continue;
-    for (const ds of repeatDates(dateStr, t.schedule?.repeat, s, e)) {
+    const dates = dateStr ? repeatDates(dateStr, t.schedule?.repeat, s, e) : weeklyDates(t, s, e);
+    for (const ds of dates) {
       if (!map.has(ds)) map.set(ds, []);
       map.get(ds)!.push(t);
     }

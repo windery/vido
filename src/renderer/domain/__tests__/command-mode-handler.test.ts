@@ -308,5 +308,26 @@ describe('CommandModeHandler — 日历视图按键', () => {
     h.handleKey(makeEvent('Escape'), 'Escape', tdm, false);
     expect(tdm.closeCalendarDayDetail).toHaveBeenCalled();
     expect(tdm.closeCalendarView).not.toHaveBeenCalled();
+    h.handleKey(makeEvent('h'), 'h', tdm, false); // 详情子视图里 h/l 不移动日期
+    expect(tdm.moveCalendarDirection).not.toHaveBeenCalled();
+  });
+
+  it('day 粒度：h/l ±1 天（底栏提示的 h l day 必须真能用），j/k 选当天任务', () => {
+    const tdm = makeCalTDM();
+    (tdm.getState as any).mockImplementation(() => ({
+      editorMode: 0,
+      selectedTaskId: 1,
+      lastlineContent: '',
+      isHelpVisible: false,
+      calendarView: { visible: true, granularity: 'day', anchor: '', dayDetail: false },
+      tasks: makeTasks(2),
+    }));
+    const h = new CommandModeHandler();
+    h.handleKey(makeEvent('l'), 'l', tdm, false);
+    expect(tdm.moveCalendarDirection).toHaveBeenCalledWith('right');
+    h.handleKey(makeEvent('h'), 'h', tdm, false);
+    expect(tdm.moveCalendarDirection).toHaveBeenCalledWith('left');
+    h.handleKey(makeEvent('j'), 'j', tdm, false);
+    expect(tdm.moveCalendarDaySelection).toHaveBeenCalledWith(1);
   });
 });

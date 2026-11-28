@@ -7,6 +7,7 @@ import {
   getCalendarRange,
   collectTasksInRange,
   weekdayName,
+  weeklyDates,
 } from '../calendar';
 
 function mk(id: number, date: string, repeat?: ScheduleRepeat): Task {
@@ -90,5 +91,21 @@ describe('calendar 分组纯函数', () => {
   it('weekdayName', () => {
     expect(weekdayName(MON)).toBe('Mon');
     expect(weekdayName(SUN)).toBe('Sun');
+  });
+
+  it('每周重复（:schedule every monday）在日历每个周一出现；非重复周几日程不入日历', () => {
+    const every = new Task(10);
+    every.title = 'standup';
+    every.schedule = { type: 'weekly', weeklyTime: { days: [1], recurring: true } } as any;
+    const once = new Task(11);
+    once.title = 'once';
+    once.schedule = { type: 'weekly', weeklyTime: { days: [1], recurring: false } } as any;
+
+    expect(weeklyDates(every, '2026-05-01', '2026-05-31')).toEqual(['2026-05-04', '2026-05-11', '2026-05-18', '2026-05-25']);
+    expect(weeklyDates(once, '2026-05-01', '2026-05-31')).toEqual([]);
+
+    const days = collectTasksInRange([every, once], 'month', '2026-05-08');
+    expect(days.map((d) => d.date)).toEqual(['2026-05-04', '2026-05-11', '2026-05-18', '2026-05-25']);
+    expect(days.every((d) => d.tasks.map((t) => t.id).join() === '10')).toBe(true);
   });
 });
