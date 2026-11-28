@@ -28,6 +28,15 @@ describe('CalendarView — 仅当月天数网格（上/下月不占格）', () =
     expect((cells[0].element as HTMLElement).style.gridColumnStart).toBe('6');
   });
 
+  it('1 号列取当月 1 号的星期，与锚点是哪天无关（锚点 11-28 周六，11-01 周日 → 第 1 列）', () => {
+    // 回归：曾用锚点日的星期定 1 号列，锚点不在 1 号同星期时整月错位（28 号周六显示在周五列）
+    for (const anchor of ['2026-11-28', '2026-11-01', '2026-11-18']) {
+      const wrapper = mount(CalendarView, { props: { ...baseProps, anchor, selectedDate: anchor } });
+      const first = wrapper.findAll('.cal-cell')[0].element as HTMLElement;
+      expect(first.style.gridColumnStart, anchor).toBe('1');
+    }
+  });
+
   it('2 月（非闰年 28 天）：只渲染 28 格', () => {
     const wrapper = mount(CalendarView, {
       props: { ...baseProps, anchor: '2026-02-10', selectedDate: '2026-02-10' },

@@ -143,9 +143,10 @@ const detailDate = computed(() =>
 const monthCells = computed(() => calendarGridCells('month', props.anchor).map((date) => ({ date })));
 
 /** 当月 1 号的星期列（1=Sun .. 7=Sat） */
+/** 1 号所在星期列（1 = 周日）。必须取当月 1 号的星期，不是锚点日的星期——锚点常是今天/选中日 */
 const firstCellColumn = computed(() => {
-    const a = parseDate(props.anchor);
-    return a ? a.getDay() + 1 : 1;
+    const first = parseDate(monthCells.value[0]?.date ?? '');
+    return first ? first.getDay() + 1 : 1;
 });
 
 /**
