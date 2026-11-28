@@ -14,7 +14,8 @@ export class ContentEditModeHandler implements ModeHandler {
   ): boolean {
     if (key === 'Escape') {
       event.preventDefault();
-      // 从内容编辑模式退出到内容导航模式
+      // 从内容编辑模式退出到内容导航模式；vim 语义：Esc 后光标左移一格落在最后输入的字符上（行首不动）
+      this.stepCursorBackOnEscape();
       this.saveCursorPosition();
 
       // 获取当前活动的textarea
@@ -30,6 +31,17 @@ export class ContentEditModeHandler implements ModeHandler {
       return true;
     }
     return false; // 其他按键让输入框正常处理
+  }
+
+  private stepCursorBackOnEscape(): void {
+    const el = document.activeElement;
+    if (!(el instanceof HTMLTextAreaElement)) return;
+    const pos = el.selectionStart;
+    if (pos !== el.selectionEnd || pos === 0 || el.value[pos - 1] === '\n') return;
+    // 代理对（emoji 等）占两个 UTF-16 单元，整体回退
+    const low = el.value.charCodeAt(pos - 1);
+    const step = pos >= 2 && low >= 0xdc00 && low <= 0xdfff ? 2 : 1;
+    el.setSelectionRange(pos - step, pos - step);
   }
 
   private saveCursorPosition(): void {
